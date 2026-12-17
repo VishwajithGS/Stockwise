@@ -1,0 +1,161 @@
+"""Test setup.
+
+Tests run against a real PostgreSQL database (TEST_DATABASE_URL, default
+stockwise_test on the docker-compose container) because row locking
+(SELECT ... FOR UPDATE) cannot be tested on SQLite. The schema is rebuilt from
+the Alembic migrations once per run, and every table is emptied after each test.
+"""
+
+from collections.abc import Iterator
+from decimal import Decimal
+from itertools import count
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.core.config import settings
+from app.core.db import get_db
+from app.core.security import create_access_token, hash_password
+from app.main import app
+from app.models import Product, Role, User
+from app.models.enums import MovementReason
+from app.services.inventory_service import apply_stock_change
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+TEST_PASSWORD = "password123"
+
+# Fast hashing for tests only.
+settings.BCRYPT_ROUNDS = 4
+
+_test_url = make_url(settings.TEST_DATABASE_URL)
+if not (_test_url.database or "").endswith("_test"):
+    raise RuntimeError(
+        f"Refusing to run: TEST_DATABASE_URL database '{_test_url.database}' must end in '_test' "
+        "because the test suite wipes it."
+    )
+if make_url(settings.DATABASE_URL).database == _test_url.database:
+    raise RuntimeError("TEST_DATABASE_URL must point to a different database than DATABASE_URL.")
+
+engine = create_engine(settings.TEST_DATABASE_URL, pool_size=10, max_overflow=20)
+TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _schema() -> Iterator[None]:
+    with engine.begin() as conn:
+        conn.execute(text("DROP SCHEMA public CASCADE"))
+        conn.execute(text("CREATE SCHEMA public"))
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    cfg.attributes["database_url"] = settings.TEST_DATABASE_URL
+    command.upgrade(cfg, "head")
+    yield
+    engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _clean_tables() -> Iterator[None]:
+    yield
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "TRUNCATE stock_movements, products, suppliers, categories, users, "
+                "simulation_state RESTART IDENTITY CASCADE"
+            )
+        )
+
+
+@pytest.fixture
+def db() -> Iterator[Session]:
+    session = TestingSessionLocal()
+    try:
+        yield session
+    finally:
+        session.rollback()
+        session.close()
+
+
+@pytest.fixture
+def session_factory():
+    return TestingSessionLocal
+
+
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    def override_get_db():
+        session = TestingSessionLocal()
+        try:
+            yield session
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+# ---------- factories ----------
+
+_seq = count(1)
+
+
+@pytest.fixture
+def make_user(db: Session):
+    def _make(role: Role = Role.SALES_STAFF, *, email: str | None = None, is_active: bool = True) -> User:
+        n = next(_seq)
+        user = User(
+            name=f"{role.value.title()} {n}",
+            email=email or f"user{n}@example.com",
+            password_hash=hash_password(TEST_PASSWORD),
+            role=role,
+            is_active=is_active,
+        )
+        db.add(user)
+        db.commit()
+        return user
+
+    return _make
+
+
+@pytest.fixture
+def make_product(db: Session):
+    def _make(*, stock: int = 0, sku: str | None = None, name: str | None = None, **fields) -> Product:
+        n = next(_seq)
+        product = Product(
+            sku=sku or f"SKU-{n}",
+            name=name or f"Product {n}",
+            unit_price=fields.pop("unit_price", Decimal("2.50")),
+            unit_cost=fields.pop("unit_cost", Decimal("1.00")),
+            current_stock=0,
+            **fields,
+        )
+        db.add(product)
+        db.flush()
+        if stock:
+            apply_stock_change(
+                db, product_id=product.id, change=stock, reason=MovementReason.INITIAL
+            )
+        db.commit()
+        return product
+
+    return _make
+
+
+def auth_headers(user: User) -> dict[str, str]:
+    token, _ = create_access_token(user_id=user.id, role=user.role.value)
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def headers_for():
+    return auth_headers

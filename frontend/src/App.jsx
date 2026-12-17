@@ -1,0 +1,59 @@
+import { Route, Routes } from 'react-router'
+
+import Layout from './components/Layout'
+import ProtectedRoute from './components/ProtectedRoute'
+import { NAV_ITEMS } from './lib/nav'
+import { MANAGERS, OWNER_ONLY } from './lib/roles'
+import DashboardPage from './pages/DashboardPage'
+import LoginPage from './pages/LoginPage'
+import NotFoundPage from './pages/NotFoundPage'
+import PlaceholderPage from './pages/PlaceholderPage'
+import ProductDetailPage from './pages/ProductDetailPage'
+import ProductFormPage from './pages/ProductFormPage'
+import ProductsPage from './pages/ProductsPage'
+import SetupOwnerPage from './pages/SetupOwnerPage'
+import SuppliersPage from './pages/SuppliersPage'
+import UsersPage from './pages/UsersPage'
+
+const placeholders = NAV_ITEMS.filter((item) => !item.built)
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/setup" element={<SetupOwnerPage />} />
+
+      <Route element={<ProtectedRoute />}>
+        <Route element={<Layout />}>
+          <Route index element={<DashboardPage />} />
+          <Route path="products" element={<ProductsPage />} />
+          <Route path="products/:id" element={<ProductDetailPage />} />
+
+          <Route element={<ProtectedRoute roles={MANAGERS} />}>
+            <Route path="products/new" element={<ProductFormPage />} />
+            <Route path="products/:id/edit" element={<ProductFormPage />} />
+            <Route path="suppliers" element={<SuppliersPage />} />
+          </Route>
+
+          <Route element={<ProtectedRoute roles={OWNER_ONLY} />}>
+            <Route path="users" element={<UsersPage />} />
+          </Route>
+
+          {placeholders.map((item) => (
+            <Route
+              key={item.to}
+              path={item.to.slice(1)}
+              element={
+                <ProtectedRoute roles={item.roles}>
+                  <PlaceholderPage title={item.label} blurb={item.blurb} />
+                </ProtectedRoute>
+              }
+            />
+          ))}
+
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
+      </Route>
+    </Routes>
+  )
+}

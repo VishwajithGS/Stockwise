@@ -1,0 +1,38 @@
+# Data and models
+data/raw/
+data/processed/
+# Root-level only: a bare 'models/' would also hide backend/app/models/
+/models/
+/artifacts/
+backend/artifacts/
+*.parquet
+*.pkl
+*.joblib
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage
+htmlcov/
+*.db
+
+# Node
+node_modules/
+dist/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Claude Code personal settings
+.claude/settings.local.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
