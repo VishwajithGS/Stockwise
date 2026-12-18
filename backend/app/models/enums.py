@@ -12,3 +12,9 @@ class MovementReason(str, enum.Enum):
     DELIVERY = "DELIVERY"
     ADJUSTMENT = "ADJUSTMENT"
     INITIAL = "INITIAL"
+
+
+class SaleSource(str, enum.Enum):
+    IMPORTED = "IMPORTED"  # from the Online Retail II dataset or a CSV import
+    MANUAL = "MANUAL"  # recorded by a user in the app
+    SIMULATED = "SIMULATED"  # created by the daily replay engine

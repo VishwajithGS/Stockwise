@@ -17,6 +17,7 @@ def list_products(
     search: str | None = Query(None, max_length=100, description="Matches SKU or name"),
     category_id: int | None = None,
     supplier_id: int | None = None,
+    forecast: bool | None = Query(None, description="Only forecast products (true) or only others (false)"),
     status_: ProductStatus = Query(ProductStatus.active, alias="status"),
     sort: str = Query(
         "name",
@@ -31,6 +32,7 @@ def list_products(
         search=search,
         category_id=category_id,
         supplier_id=supplier_id,
+        forecast=forecast,
         status=status_,
         sort=sort,
         params=PageParams(page=page, page_size=page_size),

@@ -86,5 +86,6 @@ class ProductRead(ORMModel):
     review_period_days: int
     is_active: bool
     is_synthetic_cost: bool
+    is_forecast_product: bool
     created_at: datetime
     updated_at: datetime

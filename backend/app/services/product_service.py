@@ -45,6 +45,7 @@ def list_products(
     category_id: int | None,
     supplier_id: int | None,
     status: ProductStatus,
+    forecast: bool | None = None,
     sort: str,
     params: PageParams,
 ) -> Page[ProductRead]:
@@ -58,6 +59,8 @@ def list_products(
         query = query.where(Product.category_id == category_id)
     if supplier_id is not None:
         query = query.where(Product.supplier_id == supplier_id)
+    if forecast is not None:
+        query = query.where(Product.is_forecast_product.is_(forecast))
     if status == ProductStatus.active:
         query = query.where(Product.is_active.is_(True))
     elif status == ProductStatus.inactive:

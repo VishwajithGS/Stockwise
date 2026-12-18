@@ -170,6 +170,15 @@ export default function ProductDetailPage() {
           </Detail>
           <Detail label="Service level">{formatPercent(p.service_level)}</Detail>
           <Detail label="Review period">{p.review_period_days} days</Detail>
+          <Detail label="Forecasting">
+            {p.is_forecast_product ? (
+              <Badge tone="indigo" title="One of the top 100 products by units sold before 2011-01-01; demand forecasts are built for these.">
+                Forecast product
+              </Badge>
+            ) : (
+              <span className="text-slate-500">Not selected</span>
+            )}
+          </Detail>
         </dl>
       </div>
 

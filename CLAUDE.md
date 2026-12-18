@@ -127,3 +127,32 @@ frontend/src/
 - **Frontend:** auth context + Axios interceptor (token in localStorage, logout on 401), first-run setup page, role-aware sidebar (`src/lib/nav.js` is the single source for nav and route roles), protected routes with a Forbidden page, placeholders for unbuilt pages, Products list/detail/form, adjust-stock modal, Suppliers, Users.
 - **Tests:** 114 Pytest tests against real Postgres (`tests/`): auth, role matrix, inventory service (negative stock, ledger, clock, concurrency with 10 threads). Verified that the concurrency and stale-copy tests fail when the row lock is removed.
 - **Known gaps / next:** `httpx` deprecation warning from Starlette's TestClient (harmless); no data import yet; the clock can't be advanced yet; supplier dropdowns load the first 100 suppliers only.
+
+### Phase 2a: Data pipeline and seeding (done, 2026-12-18)
+- **Pipeline (`backend/app/data/`):**
+  - `python -m app.data.prepare` reads the xlsx once into `data/processed/online_retail_raw.parquet` (~2 min; `--refresh` re-reads it). After that the pipeline takes ~20 s.
+  - It writes `sales_clean.parquet`, `products.parquet`, `daily_sales.parquet` (zero-filled from each product's first sale, with a `store_open` flag) and `cleaning_report.json`.
+  - Rules are pure DataFrame functions in `cleaning.py`, so 2b's CSV import can reuse them. Order: overlapping sheets, missing fields, cancelled invoices, non-product codes, non-positive quantity, price < £0.01, exact duplicates, cancelled originals. Outliers above `max(20 × the product's p95 line quantity, 500)` are capped, not removed.
+  - The constants are in `app/data/config.py`; figures and reasoning are in `ASSUMPTIONS.md`.
+  - Forecast products are the top 100 by units sold **before 2011-01-01** (no future information).
+- **Seed:** `python -m app.data.seed [--reset] [--start-date] [--demo-password]` (~45 s).
+  - Loads 12 keyword categories (`categories.py`), 5 synthetic suppliers and category cost factors (`synthetic.py`, seed 42), 4,697 products, 996,898 `historical_sales` rows (via COPY), `app_settings` (holding cost 20%), 3 demo users (`*@stockwise.example.com` / `demo12345`) and a `data_import_runs` report.
+  - Then sets the clock to the start date. Refuses to run on a non-empty database unless `--reset`. Never touches users.
+- **Migration `0002`:**
+  - `products.is_forecast_product`.
+  - `simulation_state.start_date` and `is_running`, plus a `sim_date >= start_date` check. The column is still called `sim_date`, because `current_date` is reserved in SQL.
+  - New tables: `app_settings` (one row), `historical_sales` (dataset input, never served by the API), `sales` (source IMPORTED/MANUAL/SIMULATED), `data_import_runs` (JSONB report).
+- **Inventory:** `apply_stock_changes(db, [StockChange…])` is now the single writer. It locks rows in id order, applies all or nothing, and writes one movement per change. `apply_stock_change` wraps it for a single change. The only exception is `reset_stock_ledger()`, called only when a new timeline starts.
+- **Clock:**
+  - `services/simulation_service.set_start_date(D)` wipes sales and movements, copies history strictly before D into `sales` as IMPORTED, sets starting stock to `ceil(14 × units in the 90 days before D / 90)` as INITIAL movements, and sets sim_date = start_date = D.
+  - It lives in its own module to avoid an import cycle (inventory_service already imports clock_service). `clock_service` stays read-only and gains `day_start()` and `visible_until()`.
+  - Start dates are allowed from first data day + 90 days to the last data day.
+- **API/UI:** `ProductRead.is_forecast_product`; `GET /api/products?forecast=true`; a "Forecast product" badge on product detail.
+- **Tests:** 186 pass (72 new) for the cleaning rules, aggregation, forecast-selection cutoff, categories, synthetic plan, COPY seed, batch inventory, and the reset/no-leak tests. Breaking the cutoff on purpose makes the leak tests fail.
+- **Notes:** the default start 2011-01-03 has no transactions (the shop reopened on 2011-01-04). Times are stored as UTC.
+- **Next (2b):**
+  - Replay engine (`app/simulation/engine.py` + DB runner), with the replay of day D added to `set_start_date`.
+  - Advance by 1/7/30 days as APScheduler jobs (`job_runs`).
+  - `lost_sales`.
+  - Sales API and pages (manual sale, CSV import), purchase orders with events, on-order quantity.
+  - Clock widget and Settings page (including the cleaning report from `data_import_runs`).

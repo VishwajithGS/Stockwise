@@ -34,8 +34,15 @@ class Settings(BaseSettings):
     # Comma-separated; kept as a string so it is easy to set in .env
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
 
-    # Fallback "today" for the simulation clock when no simulation_state row exists yet
-    SIM_START_DATE: date = date(2011, 1, 1)
+    # Default start date for the simulation clock, and the fallback "today" when no
+    # simulation_state row exists yet (a Monday; Online Retail II runs Dec 2009 - Dec 2011)
+    SIM_START_DATE: date = date(2011, 1, 3)
+    # Starting stock when the clock is (re)set to date D: STARTING_STOCK_DAYS days of
+    # each product's average daily demand over the STARTING_STOCK_WINDOW_DAYS before D.
+    STARTING_STOCK_DAYS: int = 14
+    STARTING_STOCK_WINDOW_DAYS: int = 90
+    # Seed for every synthetic value (suppliers, costs, lead-time variation)
+    SYNTHETIC_SEED: int = 42
 
     CURRENCY: str = "GBP"
 

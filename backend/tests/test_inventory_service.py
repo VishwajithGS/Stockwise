@@ -150,7 +150,7 @@ def test_occurred_at_defaults_to_configured_start_date(db, make_product):
 
 
 def test_occurred_at_follows_the_simulation_clock(db, make_product):
-    db.add(SimulationState(id=1, sim_date=date(2010, 6, 15)))
+    db.add(SimulationState(id=1, sim_date=date(2010, 6, 15), start_date=date(2010, 6, 15)))
     db.commit()
     product = make_product()
     m = apply_stock_change(db, product_id=product.id, change=1, reason=MovementReason.DELIVERY)

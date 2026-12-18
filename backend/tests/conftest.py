@@ -65,8 +65,9 @@ def _clean_tables() -> Iterator[None]:
     with engine.begin() as conn:
         conn.execute(
             text(
-                "TRUNCATE stock_movements, products, suppliers, categories, users, "
-                "simulation_state RESTART IDENTITY CASCADE"
+                "TRUNCATE sales, historical_sales, stock_movements, products, suppliers, "
+                "categories, users, simulation_state, app_settings, data_import_runs "
+                "RESTART IDENTITY CASCADE"
             )
         )
 

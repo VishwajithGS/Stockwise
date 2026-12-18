@@ -4,7 +4,8 @@ Predictive inventory decision platform for small and medium retailers.
 Inventory management plus demand forecasting, reorder recommendations, what-if simulation and strategy backtesting,
 running on real sales from the UCI Online Retail II dataset (Dec 2009 – Dec 2011, GBP).
 
-> Status: **Phase 1** (foundation, authentication, core inventory). See the Progress section of `CLAUDE.md`.
+> Status: **Phase 2a** (data pipeline and seeding) on top of Phase 1 (foundation, authentication, core inventory).
+> See the Progress section of `CLAUDE.md`.
 
 ## Prerequisites
 
@@ -50,7 +51,21 @@ uvicorn app.main:app --reload --port 8010
 - API docs: http://localhost:8010/docs
 - Health check: http://localhost:8010/api/health
 
-### 3. Frontend
+### 3. Load the dataset (once)
+
+Place `online_retail_II.xlsx` in `data/raw/`, then from `backend/` with the venv active:
+
+```bash
+python -m app.data.prepare      # ~2 min the first time (reads the xlsx), ~20 s after that
+python -m app.data.seed         # ~45 s; add --reset to wipe dataset data and reload (users are kept)
+```
+
+`prepare` writes cleaned Parquet files and `cleaning_report.json` to `data/processed/` (gitignored).
+`seed` loads products, categories, synthetic suppliers and costs, the sales history and demo users
+(`owner@` / `manager@` / `staff@stockwise.example.com`, password `demo12345`), then sets the simulation
+clock to the start date (default 2011-01-03, or `--start-date YYYY-MM-DD`). See `ASSUMPTIONS.md`.
+
+### 4. Frontend
 
 ```bash
 cd frontend
@@ -58,7 +73,8 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173. On first run you are sent to **Set up StockWise** to create the owner account.
+Open http://localhost:5173. Log in with a demo user, or (on an empty database) you are sent to
+**Set up StockWise** to create the owner account.
 
 ## Tests
 
@@ -83,14 +99,18 @@ pytest            # or: pytest -v
 | `JWT_EXPIRE_MINUTES` | `480` (8 hours) | Login token lifetime |
 | `BCRYPT_ROUNDS` | `12` | Password hashing cost |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Allowed browser origins |
-| `SIM_START_DATE` | `2011-01-01` | Simulated "today" until the clock is moved |
+| `SIM_START_DATE` | `2011-01-03` | Default simulation start date (and "today" before the clock is first set) |
+| `STARTING_STOCK_DAYS` / `STARTING_STOCK_WINDOW_DAYS` | `14` / `90` | Starting stock = 14 days of average demand over the 90 days before the start date |
+| `SYNTHETIC_SEED` | `42` | Random seed for all synthetic values |
 | `CURRENCY` | `GBP` | Currency label for money values |
 
 ## Data
 
 Place `online_retail_II.xlsx` in `data/raw/` (gitignored; never commit raw data or large processed files).
-Import comes in a later phase. Purchase costs, suppliers, lead times, holding costs and starting inventory are
-**synthetic** and are labelled as such in the database and UI. Sales are used as a proxy for demand.
+Cleaning rules, synthetic values and known limitations are documented in **`ASSUMPTIONS.md`**.
+Purchase costs, suppliers, lead times, holding costs and starting inventory are **synthetic** and are labelled
+as such in the database and UI. Sales are used as a proxy for demand, so stockouts in the source data hide
+true demand.
 
 ## Roles
 

@@ -8,3 +8,8 @@ pydantic-settings==2.16.4
 email-validator==2.4.0
 pyjwt==2.15.1
 bcrypt==5.1.0
+# Data pipeline (app/data)
+pandas==3.1.2
+numpy==2.4.6
+pyarrow==26.0.1
+openpyxl==3.1.5

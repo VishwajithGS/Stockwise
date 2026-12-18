@@ -54,6 +54,11 @@ class Product(TimestampMixin, Base):
     is_synthetic_cost: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
+    # One of the top products by units sold before the forecast selection cutoff
+    # (see ASSUMPTIONS.md); only these get demand forecasts.
+    is_forecast_product: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false(), index=True
+    )
 
     category: Mapped[Category | None] = relationship(lazy="raise")
     supplier: Mapped[Supplier | None] = relationship(lazy="raise")
