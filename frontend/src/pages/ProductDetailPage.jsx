@@ -7,8 +7,10 @@ import Pagination from '../components/Pagination'
 import { Badge, EmptyState, ErrorAlert, LoadingState, PageHeader, StatusBadge, SyntheticBadge } from '../components/ui'
 import { useAuth } from '../hooks/useAuth'
 import { useProduct, useProductMovements, useSetProductActive } from '../hooks/useProducts'
+import { useFrequentlyBoughtWith } from '../hooks/useAnalytics'
+import { useLostSales } from '../hooks/useSales'
 import { errorCode, errorMessage } from '../lib/api'
-import { formatDateTime, formatNumber, formatPercent } from '../lib/format'
+import { formatDate, formatDateTime, formatNumber, formatPercent } from '../lib/format'
 import { MANAGERS } from '../lib/roles'
 import NotFoundPage from './NotFoundPage'
 
@@ -83,6 +85,131 @@ function MovementHistory({ productId }) {
   )
 }
 
+const LOST_PAGE_SIZE = 10
+
+/** Market basket rules starting from this product (latest run for this timeline). */
+function FrequentlyBoughtWith({ productId, sku }) {
+  const query = useFrequentlyBoughtWith(productId)
+  const items = query.data?.items ?? []
+  return (
+    <div className="card mb-6">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
+        <div>
+          <h2 className="font-semibold text-slate-900">Frequently bought with</h2>
+          <p className="text-xs text-slate-500">
+            {query.data?.computed_for
+              ? `From invoices up to ${formatDate(query.data.computed_for)} (market basket analysis).`
+              : 'From the market basket analysis of past invoices.'}
+          </p>
+        </div>
+        <Link to={`/analytics/basket?rsearch=${encodeURIComponent(sku)}`} className="text-xs text-indigo-600 hover:underline">
+          All rules
+        </Link>
+      </div>
+      {query.isError ? (
+        <div className="p-4">
+          <ErrorAlert onRetry={query.refetch}>{errorMessage(query.error)}</ErrorAlert>
+        </div>
+      ) : query.isPending ? (
+        <LoadingState />
+      ) : !query.data.computed_for ? (
+        <EmptyState title="No basket analysis yet">Run it from Analytics → Market basket.</EmptyState>
+      ) : items.length === 0 ? (
+        <EmptyState title="No strong pairings for this product" />
+      ) : (
+        <ul className="divide-y divide-slate-100">
+          {items.map((rule) => (
+            <li key={rule.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-sm">
+              <span className="min-w-0">
+                {rule.consequents.map((c, i) => (
+                  <span key={c.id}>
+                    {i > 0 && ' + '}
+                    <Link to={`/products/${c.id}`} className="text-slate-900 hover:text-indigo-600">
+                      {c.name}
+                    </Link>
+                  </span>
+                ))}
+              </span>
+              <span className="shrink-0 text-xs text-slate-500">
+                {formatPercent(rule.confidence)} of baskets with this product · lift {rule.lift.toFixed(1)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/** Demand that could not be filled because the product was out of stock (estimated). */
+function LostSales({ productId }) {
+  const [page, setPage] = useState(1)
+  const query = useLostSales({ product_id: productId, page, page_size: LOST_PAGE_SIZE })
+  const totals = query.data?.totals
+
+  return (
+    <div className="card mb-6 overflow-hidden">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
+        <div>
+          <h2 className="flex items-center gap-2 font-semibold text-slate-900">
+            Lost sales <Badge tone="amber">Estimated</Badge>
+          </h2>
+          <p className="max-w-2xl text-xs text-slate-500">{query.data?.note ?? 'Demand not filled because the product was out of stock.'}</p>
+        </div>
+        {totals && totals.lines > 0 && (
+          <div className="text-right text-sm">
+            <div className="font-semibold text-red-700">
+              <Money value={totals.lost_revenue} currency={totals.currency} />
+            </div>
+            <div className="text-xs text-slate-500">{formatNumber(totals.units)} units on {formatNumber(totals.lines)} lines</div>
+          </div>
+        )}
+      </div>
+      {query.isError ? (
+        <div className="p-4">
+          <ErrorAlert onRetry={query.refetch}>{errorMessage(query.error)}</ErrorAlert>
+        </div>
+      ) : query.isPending ? (
+        <LoadingState />
+      ) : query.data.items.length === 0 ? (
+        <EmptyState title="No lost sales so far" />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="min-w-full divide-y divide-slate-200">
+            <thead className="bg-slate-50">
+              <tr>
+                <th className="th">Date</th>
+                <th className="th">Invoice</th>
+                <th className="th text-right">Units not sold</th>
+                <th className="th text-right">Price</th>
+                <th className="th text-right">Lost revenue</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {query.data.items.map((l) => (
+                <tr key={l.id}>
+                  <td className="td whitespace-nowrap">{formatDateTime(l.demand_at)}</td>
+                  <td className="td font-mono text-xs">{l.invoice_no || '—'}</td>
+                  <td className="td text-right tabular-nums">{formatNumber(l.quantity)}</td>
+                  <td className="td text-right">
+                    <Money value={l.unit_price} currency={query.data.currency} />
+                  </td>
+                  <td className="td text-right font-medium text-red-700">
+                    <Money value={l.lost_revenue} currency={query.data.currency} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {query.data && query.data.total > LOST_PAGE_SIZE && (
+        <Pagination page={page} pageSize={LOST_PAGE_SIZE} total={query.data.total} onPageChange={setPage} />
+      )}
+    </div>
+  )
+}
+
 export default function ProductDetailPage() {
   const { id } = useParams()
   const { can } = useAuth()
@@ -146,6 +273,16 @@ export default function ProductDetailPage() {
             {formatNumber(p.current_stock)}
           </div>
           <div className="mt-1 text-xs text-slate-500">units</div>
+          <div className="mt-3 border-t border-slate-100 pt-3 text-sm">
+            <span className="text-slate-500">On order: </span>
+            <span className="font-medium tabular-nums text-slate-900">{formatNumber(p.on_order)}</span>
+            {isManager && p.on_order > 0 && (
+              <Link to={`/purchase-orders?supplier_id=${p.supplier?.id ?? ''}`} className="ml-2 text-xs text-indigo-600 hover:underline">
+                View orders
+              </Link>
+            )}
+            <div className="text-xs text-slate-500">Approved and ordered purchase orders</div>
+          </div>
         </div>
         <dl className="card grid grid-cols-2 gap-x-6 gap-y-4 p-5 sm:grid-cols-3 lg:col-span-3">
           <Detail label="Unit price">
@@ -182,6 +319,8 @@ export default function ProductDetailPage() {
         </dl>
       </div>
 
+      {isManager && <LostSales productId={p.id} />}
+      {isManager && <FrequentlyBoughtWith productId={p.id} sku={p.sku} />}
       <MovementHistory productId={p.id} />
       {isManager && <AdjustStockModal product={p} open={adjustOpen} onClose={() => setAdjustOpen(false)} />}
     </>

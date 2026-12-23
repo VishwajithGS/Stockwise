@@ -7,6 +7,7 @@ the Alembic migrations once per run, and every table is emptied after each test.
 """
 
 from collections.abc import Iterator
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from itertools import count
 from pathlib import Path
@@ -20,10 +21,11 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
+from app.core import db as core_db
 from app.core.db import get_db
 from app.core.security import create_access_token, hash_password
 from app.main import app
-from app.models import Product, Role, User
+from app.models import HistoricalSale, Product, Role, User
 from app.models.enums import MovementReason
 from app.services.inventory_service import apply_stock_change
 
@@ -32,6 +34,8 @@ TEST_PASSWORD = "password123"
 
 # Fast hashing for tests only.
 settings.BCRYPT_ROUNDS = 4
+# Background jobs run inside the request that starts them, so tests are deterministic.
+settings.JOBS_RUN_INLINE = True
 
 _test_url = make_url(settings.TEST_DATABASE_URL)
 if not (_test_url.database or "").endswith("_test"):
@@ -44,6 +48,8 @@ if make_url(settings.DATABASE_URL).database == _test_url.database:
 
 engine = create_engine(settings.TEST_DATABASE_URL, pool_size=10, max_overflow=20)
 TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+# The job runner and startup recovery open sessions via app.core.db.SessionLocal.
+core_db.SessionLocal = TestingSessionLocal
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -65,8 +71,9 @@ def _clean_tables() -> Iterator[None]:
     with engine.begin() as conn:
         conn.execute(
             text(
-                "TRUNCATE sales, historical_sales, stock_movements, products, suppliers, "
-                "categories, users, simulation_state, app_settings, data_import_runs "
+                "TRUNCATE association_rules, daily_stock, store_days, lost_sales, purchase_order_events, purchase_order_items, "
+                "purchase_orders, job_runs, sales, historical_sales, stock_movements, products, "
+                "suppliers, categories, users, simulation_state, app_settings, data_import_runs "
                 "RESTART IDENTITY CASCADE"
             )
         )
@@ -160,3 +167,43 @@ def auth_headers(user: User) -> dict[str, str]:
 @pytest.fixture
 def headers_for():
     return auth_headers
+
+
+# ---------- dataset history and the simulation clock ----------
+
+START = date(2011, 1, 3)
+
+
+def at(d: date, hour: int = 12, minute: int = 0) -> datetime:
+    return datetime(d.year, d.month, d.day, hour, minute, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def add_history(db: Session):
+    """Add a historical_sales line (dataset demand) for a product on a day."""
+    seq = count(1)
+
+    def _add(product: Product, day: date, qty: int, hour: int = 12, price: str = "1.50",
+             minute: int = 0) -> None:
+        db.add(
+            HistoricalSale(
+                product_id=product.id,
+                invoice_no=f"H{next(seq)}",
+                sold_at=at(day, hour, minute),
+                quantity=qty,
+                unit_price=Decimal(price),
+            )
+        )
+        db.commit()
+
+    return _add
+
+
+@pytest.fixture
+def history_span(add_history, make_product):
+    """Anchor product with sales at both ends of the dataset span, so the allowed
+    start range (first day + 90 days .. last day) comfortably contains START."""
+    anchor = make_product(sku="ANCHOR")
+    add_history(anchor, date(2009, 12, 1), 1)
+    add_history(anchor, date(2011, 12, 9), 1)
+    return anchor

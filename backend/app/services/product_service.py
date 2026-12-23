@@ -9,7 +9,7 @@ from app.models.user import User
 from app.schemas.common import Page, PageParams
 from app.schemas.product import ProductCreate, ProductRead, ProductStatus, ProductUpdate
 from app.schemas.stock import StockAdjustmentResult, StockMovementRead
-from app.services import category_service, supplier_service
+from app.services import category_service, purchase_order_service, supplier_service
 from app.services.inventory_service import apply_stock_change
 from app.services.query_utils import like_pattern
 
@@ -84,8 +84,9 @@ def list_products(
         .offset(params.offset)
         .limit(params.page_size)
     ).all()
+    on_order = purchase_order_service.on_order_by_product(db, [p.id for p in products])
     return Page(
-        items=[ProductRead.model_validate(p) for p in products],
+        items=[_read(p, on_order) for p in products],
         total=total,
         page=params.page,
         page_size=params.page_size,
@@ -103,8 +104,15 @@ def get_product_model(db: Session, product_id: int) -> Product:
     return product
 
 
+def _read(product: Product, on_order: dict[int, int]) -> ProductRead:
+    read = ProductRead.model_validate(product)
+    read.on_order = on_order.get(product.id, 0)
+    return read
+
+
 def get_product(db: Session, product_id: int) -> ProductRead:
-    return ProductRead.model_validate(get_product_model(db, product_id))
+    product = get_product_model(db, product_id)
+    return _read(product, purchase_order_service.on_order_by_product(db, [product.id]))
 
 
 def _check_references(db: Session, values: dict) -> None:

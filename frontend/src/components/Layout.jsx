@@ -1,10 +1,10 @@
 import { NavLink, Outlet } from 'react-router'
 
 import { useAuth } from '../hooks/useAuth'
-import { useClock } from '../hooks/useClock'
-import { formatDate } from '../lib/format'
+import { useRefreshWhenClockJobEnds } from '../hooks/useClock'
 import { NAV_ITEMS } from '../lib/nav'
 import { ROLE_LABELS } from '../lib/roles'
+import ClockWidget from './ClockWidget'
 
 function Sidebar() {
   const { can } = useAuth()
@@ -42,18 +42,12 @@ function Sidebar() {
 
 function Topbar() {
   const { user, logout } = useAuth()
-  const { data: clock } = useClock()
+  useRefreshWhenClockJobEnds()
 
   return (
-    <header className="flex h-14 items-center justify-between border-b border-slate-200 bg-white px-6">
-      <div
-        className="flex items-center gap-2 rounded-full bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800 ring-1 ring-amber-200"
-        title="The app treats this historical date as today and replays real sales from it."
-      >
-        <span aria-hidden="true">◷</span>
-        Simulated today: {clock ? formatDate(clock.today) : '…'}
-      </div>
-      <div className="flex items-center gap-4">
+    <header className="flex h-14 items-center justify-between gap-4 border-b border-slate-200 bg-white px-6">
+      <ClockWidget />
+      <div className="flex shrink-0 items-center gap-4">
         <div className="text-right leading-tight">
           <div className="text-sm font-medium text-slate-900">{user?.name}</div>
           <div className="text-xs text-slate-500">{ROLE_LABELS[user?.role]}</div>

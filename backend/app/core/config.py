@@ -44,6 +44,15 @@ class Settings(BaseSettings):
     # Seed for every synthetic value (suppliers, costs, lead-time variation)
     SYNTHETIC_SEED: int = 42
 
+    # Background jobs (app/jobs). JOBS_RUN_INLINE runs a job inside the request that
+    # starts it, instead of on the scheduler thread: used by the tests.
+    JOB_WORKERS: int = 2
+    JOBS_RUN_INLINE: bool = False
+
+    # Sales CSV import limits
+    IMPORT_MAX_BYTES: int = 2_000_000
+    IMPORT_MAX_ROWS: int = 5_000
+
     CURRENCY: str = "GBP"
 
     @property

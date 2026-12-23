@@ -22,37 +22,7 @@ from app.services import clock_service, simulation_service
 START = date(2011, 1, 3)
 
 
-def at(d: date, hour: int = 12) -> datetime:
-    return datetime(d.year, d.month, d.day, hour, tzinfo=timezone.utc)
-
-
-@pytest.fixture
-def add_history(db):
-    seq = iter(range(1, 10_000))
-
-    def _add(product: Product, day: date, qty: int, hour: int = 12) -> None:
-        db.add(
-            HistoricalSale(
-                product_id=product.id,
-                invoice_no=f"H{next(seq)}",
-                sold_at=at(day, hour),
-                quantity=qty,
-                unit_price=Decimal("1.50"),
-            )
-        )
-        db.commit()
-
-    return _add
-
-
-@pytest.fixture
-def history_span(add_history, make_product):
-    """Anchor product with sales at both ends of a long span, so the allowed start
-    range comfortably contains START."""
-    anchor = make_product(sku="ANCHOR")
-    add_history(anchor, date(2009, 12, 1), 1)
-    add_history(anchor, date(2011, 12, 9), 1)
-    return anchor
+from tests.conftest import at  # noqa: E402
 
 
 def test_only_history_before_start_is_imported(db, make_product, add_history, history_span):
@@ -64,10 +34,16 @@ def test_only_history_before_start_is_imported(db, make_product, add_history, hi
     result = simulation_service.set_start_date(db, START)
 
     sales = db.scalars(select(Sale).order_by(Sale.sold_at)).all()
-    assert all(s.sold_at < clock_service.day_start(START) for s in sales)
-    assert all(s.source == SaleSource.IMPORTED for s in sales)
-    assert [s.quantity for s in sales if s.product_id == p.id] == [5]
-    assert result.imported_sales == len(sales) == 2  # p's line + the anchor's first line
+    imported = [s for s in sales if s.source == SaleSource.IMPORTED]
+    simulated = [s for s in sales if s.source == SaleSource.SIMULATED]
+    assert imported and all(s.sold_at < clock_service.day_start(START) for s in imported)
+    assert [s.quantity for s in imported if s.product_id == p.id] == [5]
+    assert result.imported_sales == len(imported) == 2  # p's line + the anchor's first line
+    # Day D itself is replayed: its demand is sold from starting stock (or lost) ...
+    assert all(s.sold_at.date() == START for s in simulated)
+    assert result.first_day.demand_lines == 1
+    # ... and nothing after D exists anywhere in the app's sales.
+    assert all(s.sold_at < clock_service.visible_until(db) for s in sales)
 
 
 def test_no_sale_ever_visible_after_today(db, make_product, add_history, history_span):
@@ -91,11 +67,18 @@ def test_starting_stock_uses_only_the_window_before_start(db, make_product, add_
     add_history(p, START + timedelta(days=10), 5000)  # future, ignored
 
     simulation_service.set_start_date(db, START)
-    db.refresh(p)
 
     expected = simulation_service.starting_stock(90)
     assert expected == -(-settings.STARTING_STOCK_DAYS * 90 // window)  # ceil
-    assert p.current_stock == expected
+    initial = db.scalar(
+        select(StockMovement).where(
+            StockMovement.product_id == p.id, StockMovement.reason == MovementReason.INITIAL
+        )
+    )
+    assert initial.change == expected
+    # The start day's huge demand is then replayed: stock sells out, the rest is lost.
+    db.refresh(p)
+    assert p.current_stock == 0
 
 
 def test_starting_stock_recorded_as_initial_movements(db, make_product, add_history, history_span):

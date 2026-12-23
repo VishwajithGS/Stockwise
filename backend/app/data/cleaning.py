@@ -232,35 +232,61 @@ def _units(df: pd.DataFrame) -> int:
     return int(q[q > 0].sum())
 
 
-def clean_sales(raw: pd.DataFrame) -> CleaningResult:
-    """Run every rule in order. Returns clean lines (with canonical descriptions,
-    was_capped and original_quantity) and a JSON-serialisable report."""
-    df = raw.copy()
-    rules: list[dict[str, Any]] = []
+def run_removal_rules(
+    df: pd.DataFrame, *, include_sheet_overlap: bool = True
+) -> tuple[pd.DataFrame, list[tuple[str, pd.DataFrame]]]:
+    """Apply the removal rules in order. Returns the remaining rows and, per rule,
+    the rows it removed (each row is removed by the first rule it fails).
+
+    The single place the rule order is defined: clean_sales() (dataset) and
+    first_failing_rule() (CSV import) both use it.
+    """
+    removed: list[tuple[str, pd.DataFrame]] = []
 
     def apply(name: str, mask: pd.Series) -> pd.DataFrame:
         nonlocal df
-        removed = df[mask]
-        rules.append(
-            {
-                "rule": name,
-                "description": RULE_DESCRIPTIONS[name],
-                "rows_removed": int(len(removed)),
-                "units_removed": _units(removed),
-            }
-        )
+        gone = df[mask]
+        removed.append((name, gone))
         df = df[~mask]
-        return removed
+        return gone
 
-    apply("overlapping_sheets", overlapping_sheets_mask(df))
+    if include_sheet_overlap:
+        apply("overlapping_sheets", overlapping_sheets_mask(df))
     apply("missing_fields", missing_fields_mask(df))
     df = df.assign(quantity=df["quantity"].astype("int64"))
     cancellations = apply("cancelled_invoices", cancelled_mask(df))
-    non_products = apply("non_product_codes", non_product_mask(df))
+    apply("non_product_codes", non_product_mask(df))
     apply("non_positive_quantity", non_positive_quantity_mask(df))
     apply("invalid_price", invalid_price_mask(df))
     apply("duplicate_lines", duplicate_mask(df))
     apply("cancelled_originals", cancelled_originals_mask(df, cancellations))
+    return df, removed
+
+
+def first_failing_rule(df: pd.DataFrame) -> pd.Series:
+    """For each row, the name of the first removal rule it fails, or None if it
+    passes them all. Used to explain skipped rows in CSV imports."""
+    reasons = pd.Series([None] * len(df), index=df.index, dtype="object")
+    _, removed = run_removal_rules(df, include_sheet_overlap=False)
+    for name, rows in removed:
+        reasons.loc[rows.index] = name
+    return reasons
+
+
+def clean_sales(raw: pd.DataFrame) -> CleaningResult:
+    """Run every rule in order. Returns clean lines (with canonical descriptions,
+    was_capped and original_quantity) and a JSON-serialisable report."""
+    df, removed = run_removal_rules(raw.copy())
+    rules: list[dict[str, Any]] = [
+        {
+            "rule": name,
+            "description": RULE_DESCRIPTIONS[name],
+            "rows_removed": int(len(rows)),
+            "units_removed": _units(rows),
+        }
+        for name, rows in removed
+    ]
+    non_products = dict(removed)["non_product_codes"]
 
     df, capped = cap_outliers(df)
 

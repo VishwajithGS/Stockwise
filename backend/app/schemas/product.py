@@ -87,5 +87,8 @@ class ProductRead(ORMModel):
     is_active: bool
     is_synthetic_cost: bool
     is_forecast_product: bool
+    on_order: int = Field(
+        default=0, description="Units on APPROVED or ORDERED purchase orders."
+    )
     created_at: datetime
     updated_at: datetime

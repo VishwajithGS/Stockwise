@@ -6,6 +6,12 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   return {
     plugins: [react(), tailwindcss()],
+    build: {
+      rollupOptions: {
+        // Charts (Recharts) in their own chunk, so the main bundle stays small and cacheable.
+        output: { manualChunks: { charts: ['recharts'] } },
+      },
+    },
     server: {
       port: 5173,
       strictPort: true,

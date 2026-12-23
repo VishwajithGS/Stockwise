@@ -4,6 +4,7 @@ import Layout from './components/Layout'
 import ProtectedRoute from './components/ProtectedRoute'
 import { NAV_ITEMS } from './lib/nav'
 import { MANAGERS, OWNER_ONLY } from './lib/roles'
+import AnalyticsPage from './pages/AnalyticsPage'
 import DashboardPage from './pages/DashboardPage'
 import LoginPage from './pages/LoginPage'
 import NotFoundPage from './pages/NotFoundPage'
@@ -11,6 +12,12 @@ import PlaceholderPage from './pages/PlaceholderPage'
 import ProductDetailPage from './pages/ProductDetailPage'
 import ProductFormPage from './pages/ProductFormPage'
 import ProductsPage from './pages/ProductsPage'
+import PurchaseOrderDetailPage from './pages/PurchaseOrderDetailPage'
+import PurchaseOrderFormPage from './pages/PurchaseOrderFormPage'
+import PurchaseOrdersPage from './pages/PurchaseOrdersPage'
+import SalesImportPage from './pages/SalesImportPage'
+import SalesPage from './pages/SalesPage'
+import SettingsPage from './pages/SettingsPage'
 import SetupOwnerPage from './pages/SetupOwnerPage'
 import SuppliersPage from './pages/SuppliersPage'
 import UsersPage from './pages/UsersPage'
@@ -28,15 +35,23 @@ export default function App() {
           <Route index element={<DashboardPage />} />
           <Route path="products" element={<ProductsPage />} />
           <Route path="products/:id" element={<ProductDetailPage />} />
+          <Route path="sales" element={<SalesPage />} />
 
           <Route element={<ProtectedRoute roles={MANAGERS} />}>
             <Route path="products/new" element={<ProductFormPage />} />
             <Route path="products/:id/edit" element={<ProductFormPage />} />
             <Route path="suppliers" element={<SuppliersPage />} />
+            <Route path="sales/import" element={<SalesImportPage />} />
+            <Route path="purchase-orders" element={<PurchaseOrdersPage />} />
+            <Route path="purchase-orders/new" element={<PurchaseOrderFormPage />} />
+            <Route path="purchase-orders/:id" element={<PurchaseOrderDetailPage />} />
+            <Route path="purchase-orders/:id/edit" element={<PurchaseOrderFormPage />} />
+            <Route path="analytics/:tab?" element={<AnalyticsPage />} />
           </Route>
 
           <Route element={<ProtectedRoute roles={OWNER_ONLY} />}>
             <Route path="users" element={<UsersPage />} />
+            <Route path="settings" element={<SettingsPage />} />
           </Route>
 
           {placeholders.map((item) => (

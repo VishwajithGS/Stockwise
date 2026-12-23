@@ -4,10 +4,11 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_manager
 from app.core.db import get_db
 from app.models.user import User
+from app.schemas.basket import FrequentlyBoughtWith
 from app.schemas.common import Page, PageParams
 from app.schemas.product import ProductCreate, ProductRead, ProductStatus, ProductUpdate
 from app.schemas.stock import StockAdjustmentCreate, StockAdjustmentResult, StockMovementRead
-from app.services import product_service
+from app.services import basket_service, product_service
 
 router = APIRouter(prefix="/products", tags=["products"])
 
@@ -99,3 +100,13 @@ def adjust_stock(
 ):
     """Manual stock correction. A written reason (note) is required."""
     return product_service.adjust_stock(db, product_id, change=data.change, note=data.note, user=user)
+
+
+@router.get(
+    "/{product_id}/frequently-bought-with",
+    response_model=FrequentlyBoughtWith,
+    dependencies=[Depends(require_manager)],
+)
+def frequently_bought_with(product_id: int, db: Session = Depends(get_db)):
+    """Top market basket rules whose antecedent is exactly this product."""
+    return basket_service.frequently_bought_with(db, product_id)

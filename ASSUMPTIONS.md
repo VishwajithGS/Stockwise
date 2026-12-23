@@ -148,15 +148,114 @@ The seed creates one demo user per role, all with the password `demo12345` (chan
 
 ## 4. Simulation clock and starting stock
 
-- **What the clock date means:** when the clock shows date D, day D has been replayed (an end-of-day view). The replay itself arrives in Phase 2b.
+- **What the clock date means:** when the clock shows date D, day D has been replayed (an end-of-day view).
 - **Default start date:** 2011-01-03, a Monday. The shop had no transactions that day (the Christmas closure ended on 2011-01-04), so the first replayed day has no sales.
 - **Setting the start date to D starts a new timeline:**
-  - It deletes all sales and stock movements.
+  - It deletes all sales, lost sales, purchase orders and stock movements (including manual sales and CSV imports).
   - It copies dataset history **strictly before D** into `sales` (source IMPORTED).
   - It sets starting stock.
+  - It replays day D itself (see section 5).
   - Nothing on or after D is visible to the app until the clock reaches it.
   - Users, products, suppliers and settings are kept.
 - **Starting stock:** `ceil(14 × average daily units over the 90 calendar days before D)` per active product, recorded as INITIAL stock movements.
   - Products with no sales in those 90 days start at 0.
   - Calendar days are used, including days the shop was closed. So "14 days" means two calendar weeks of cover.
 - **Allowed start dates:** from the first data day + 90 days (so a full window exists) to the last data day.
+
+## 5. Daily replay (Phase 2b)
+
+The replay code is in `backend/app/simulation/` (`engine.py` is pure; `db_runner.py` loads and saves). Phase 6 backtesting will reuse the same engine.
+
+- **Order within a day:**
+  1. Purchase orders that are ORDERED with an expected arrival on or before the day are received first (DELIVERY movements dated at midnight UTC).
+  2. The day's dataset demand lines (`historical_sales`) are processed in time order. Each line takes `min(stock, quantity)`. Partial fulfilment is allowed.
+  3. The unfilled remainder of a line is recorded in `lost_sales`.
+- **Demand comes from `historical_sales`,** which holds what customers actually bought. Replayed sales are written to `sales` with source SIMULATED, at the dataset's price and time.
+- **Inactive products are skipped.** Their demand is neither sold nor counted as lost.
+- **Manual sales and CSV imports** reduce the same stock, so they can cause later replayed demand to be lost.
+- **Each day is committed on its own.** If an advance fails part-way, the clock stays on the last completed day.
+- **Advance steps** are 1, 7 or 30 days. An advance stops at the last day of the data.
+- **Ordering policy hook:** the engine accepts an ordering policy (currently a no-op). The live clock never places orders by itself; purchase orders are created by users.
+
+### Lost sales are an estimate
+
+`lost_revenue = unfilled quantity × the dataset's unit price`. This assumes the customer would have bought the full quantity at that price had the item been in stock. In reality some customers would wait, substitute or buy less. Lost sales are labelled "Estimated" in the API and UI.
+
+With no purchase orders, stock runs out after the 14-day starting cover. That is expected: replenishment comes from purchase orders (and, in later phases, from the reorder engine).
+
+## 6. Purchase orders
+
+- **Statuses:** DRAFT → APPROVED → ORDERED → DELIVERED. DRAFT, APPROVED and ORDERED can also go to CANCELLED. Every change is recorded in `purchase_order_events` with the simulated time.
+- **Roles:** inventory managers and owners create, edit (drafts only), mark ordered, mark delivered and cancel. Only owners approve.
+- **Items** must be active products whose supplier is the order's supplier. Unit cost defaults to the product's (synthetic) unit cost.
+- **Lead time (synthetic):** "Mark ordered" draws `max(1, round(Normal(supplier mean, supplier std)))` days, with a generator seeded by `[SYNTHETIC_SEED, purchase order id]`, so the same order always gets the same lead time. `expected_arrival = simulated today + lead time`.
+- **Delivery:** the replay receives the order on its expected arrival day. A manager can also "Mark delivered" earlier, which receives everything at the simulated current time.
+- **On order** for a product = quantities on APPROVED and ORDERED orders.
+
+## 7. Manual sales and CSV import
+
+- **Manual sales** (any role) use the product's list price and the simulated current time, with invoice numbers `MAN-000001`, `MAN-000002`, … A sale with several lines is all-or-nothing: if any product lacks stock, nothing is saved (409).
+- **CSV import** (managers): same columns as the dataset (`Invoice, StockCode, Quantity, InvoiceDate, Price`; optional `Description, Customer ID, Country`).
+  - The dataset's row cleaning rules are applied, except the sheet-overlap rule. Outlier capping is not applied to imports.
+  - A row is also skipped when its stock code doesn't match an active product's SKU (case-insensitive), when it is dated before the timeline start or after simulated today, or when stock runs out (rows are applied in date order).
+  - Preview saves nothing. Confirm re-checks the file under row locks and imports only the valid rows.
+  - Imported rows keep their own date in `sales` (source IMPORTED). Their stock movement is dated at the simulated current time, because stock can't change in the past.
+  - Limits: 2 MB and 5,000 rows per file.
+
+## 8. Analytics (Phase 3)
+
+- **Cutoff:** every figure uses data up to the end of simulated today. A `date_to` after today is clamped to today.
+- **Sources:** sales and revenue come from the `sales` table (IMPORTED, SIMULATED and MANUAL rows: what the business
+  actually sold) plus `lost_sales`. Analytics never read `historical_sales`.
+- **Open days (`store_days`):** a day is open when the dataset has at least one transaction that day (rebuilt by the
+  seed; migration `0004` backfills it). Days missing from the table count as open. Saturdays and the Christmas
+  closure are closed. Every per-day average divides by open days only; charts show closed days as gaps.
+- **Default period:** the last 90 days up to today. Growth compares with the previous period of the same length.
+- **Gross profit** = revenue − units × the product's **current** synthetic `unit_cost` (there is no cost history).
+  Margin = gross profit / revenue. Both are labelled Synthetic.
+- **Inventory value** = stock × synthetic unit cost. Today's value uses live stock; earlier dates use `daily_stock`.
+- **`daily_stock`:** the closing stock of every product for each completed day of the timeline, written by the replay
+  at the start of the next day (today's value is the live stock). There are no snapshots before the timeline start.
+- **Holding cost** for a period = Σ daily inventory value × holding cost rate (20%, synthetic) / 365, over the days
+  that have snapshots. The annual estimate = today's inventory value × rate.
+- **Capital in slow-moving stock** = inventory value of products currently classed DEAD or OVERSTOCKED.
+- **Lost revenue** = lost units × list price (an estimate; see section 5).
+- **Seasonality** defaults to all history up to today (including imported history before the timeline start).
+  The heatmap shows revenue per open day for each weekday × month. The pre-Christmas peak is the share of the year's
+  revenue earned in September–November.
+
+### Inventory health (as of today, active products)
+
+| Measure | Definition |
+|---|---|
+| Average daily sales | units sold over the last **28 open days** / number of those open days |
+| Days of cover | current stock / average daily sales (none when there were no sales) |
+| Sell-through | units sold / (units sold + current stock), over the last 28 open days |
+| Turnover ratio | units sold over the last 90 calendar days (limited to the timeline, since earlier stock is unknown) / average stock, annualised (none with less than 14 days of history) |
+| Stockout days | open days in the last 28 with zero closing stock |
+
+Status, checked in this order:
+
+1. **DEAD:** no demand (sales + lost sales) in the last **90 open days**.
+2. **LOW:** stock is zero, or days of cover is below the supplier's mean lead time + the product's review period
+   (stock would run out before a new order could arrive).
+3. **OVERSTOCKED:** stock but no recent sales, or days of cover above **90**.
+4. **HEALTHY:** everything else.
+
+Days of cover counts open days while lead time counts calendar days, which makes LOW slightly conservative.
+The thresholds live in `backend/app/services/inventory_health.py`.
+
+## 9. Market basket analysis
+
+- **Baskets** are invoices from `historical_sales` (customer demand, not limited by our stock) with `sold_at` in the
+  **365 days** up to the end of simulated today. Nothing after today is read.
+- Only products appearing in at least **30 invoices** in that window are mined, to keep FP-Growth fast. Support is
+  still measured against **all** invoices in the window, including those left with no kept product.
+- Defaults: min support 0.01, min confidence 0.2, min lift 1.2, at most 3 items per rule, at most 2,000 rules kept
+  (highest lift first). All can be changed per run within validated limits.
+- The job holds the clock lock, so the clock can't advance or reset while it runs. Results are stored in
+  `association_rules` with the job id and the date they were computed for; the last 5 runs are kept.
+- Rules are **stale** once today moves past their date; they are never shown if computed for a date after today, or
+  for a previous timeline (`simulation_state.timeline_id` increases on every reset, which also deletes all rules).
+- Runs happen only on demand ("Run now"), not automatically after each advance.
+

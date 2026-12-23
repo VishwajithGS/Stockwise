@@ -2,11 +2,12 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 
 import { productsApi } from '../lib/api'
 
-export function useProducts(params) {
+export function useProducts(params, { enabled = true } = {}) {
   return useQuery({
     queryKey: ['products', params],
     queryFn: () => productsApi.list(params),
     placeholderData: keepPreviousData,
+    enabled,
   })
 }
 

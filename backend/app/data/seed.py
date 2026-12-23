@@ -38,7 +38,7 @@ from app.models import (
     Supplier,
     User,
 )
-from app.services import simulation_service
+from app.services import calendar_service, simulation_service
 
 logger = logging.getLogger("stockwise.seed")
 
@@ -59,6 +59,9 @@ RESET_TABLES = [
     "app_settings",
     "data_import_runs",
     "simulation_state",
+    "store_days",
+    "daily_stock",
+    "association_rules",
 ]
 
 HISTORY_COLUMNS = [
@@ -224,6 +227,8 @@ def run(*, reset: bool, start_date: date, demo_password: str) -> dict:
         history = history_frame(clean, product_ids)
         copied = copy_history(db, history)
         logger.info("Copied %d historical sales lines", copied)
+        days, open_days = calendar_service.rebuild_store_days(db)
+        logger.info("Trading calendar: %d days, %d open", days, open_days)
 
         db.add(AppSettings(id=1, holding_cost_rate=HOLDING_COST_RATE, holding_cost_is_synthetic=True))
         new_users = seed_demo_users(db, demo_password)

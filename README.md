@@ -4,7 +4,9 @@ Predictive inventory decision platform for small and medium retailers.
 Inventory management plus demand forecasting, reorder recommendations, what-if simulation and strategy backtesting,
 running on real sales from the UCI Online Retail II dataset (Dec 2009 – Dec 2011, GBP).
 
-> Status: **Phase 2a** (data pipeline and seeding) on top of Phase 1 (foundation, authentication, core inventory).
+> Status: **Phase 3** done: analytics (sales, financial, inventory health, seasonality) and market basket analysis,
+> on top of Phase 2 (data pipeline, seeding, simulation clock, sales, purchase orders, background jobs)
+> and Phase 1 (foundation, authentication, core inventory).
 > See the Progress section of `CLAUDE.md`.
 
 ## Prerequisites
@@ -103,6 +105,30 @@ pytest            # or: pytest -v
 | `STARTING_STOCK_DAYS` / `STARTING_STOCK_WINDOW_DAYS` | `14` / `90` | Starting stock = 14 days of average demand over the 90 days before the start date |
 | `SYNTHETIC_SEED` | `42` | Random seed for all synthetic values |
 | `CURRENCY` | `GBP` | Currency label for money values |
+| `JOB_WORKERS` | `2` | Background job threads (APScheduler) |
+| `JOBS_RUN_INLINE` | `false` | Run jobs inside the request instead of in the background (the tests use this) |
+| `IMPORT_MAX_BYTES` / `IMPORT_MAX_ROWS` | `2000000` / `5000` | Limits for CSV sales imports |
+
+## Simulation clock
+
+The top bar shows the simulated date. Managers advance it by 1, 7 or 30 days; each day receives due purchase orders,
+replays that day's real sales up to available stock, and records unmet demand as (estimated) lost sales. Advances and
+resets run as background jobs (`job_runs` table, `GET /api/jobs/{id}` for progress); only one clock job runs at a time
+(409 otherwise). Owners start a new timeline from **Settings**, which wipes the current one. If the server stops during
+a job, the job is marked FAILED on the next start and the clock is unlocked; completed days are kept.
+
+## Analytics
+
+The **Dashboard** and the **Analytics** page (Sales, Financial, Inventory health, Seasonality, Basket) read only data up
+to the simulated date. Sales figures come from what the business actually sold (`sales`) plus estimated lost sales;
+per-day averages count only days the shop was open (`store_days`). Metrics that use synthetic unit costs or the
+synthetic holding cost rate carry a **Synthetic** badge. Health status (Healthy / Low / Overstocked / Dead) is as of
+today; the thresholds are shown on the page and listed in `ASSUMPTIONS.md`.
+
+**Market basket analysis** (FP-Growth via `mlxtend`) runs as a background job from the Basket tab or Settings
+("Run now"). It mines invoices from the last 365 days of dataset demand up to today, stores the rules with the date
+they were computed for, and is marked stale once the clock moves on. A new timeline deletes old rules. Product detail
+shows "Frequently bought with" from the latest run.
 
 ## Data
 
@@ -117,5 +143,5 @@ true demand.
 | Role | Can |
 |---|---|
 | Owner | Everything, including users and settings |
-| Inventory manager | Products, suppliers, stock adjustments, and (later) purchase orders, forecasts and planning tools |
-| Sales staff | View products and stock; (later) record sales and see alerts |
+| Inventory manager | Products, suppliers, stock adjustments, advancing the clock, purchase orders (except approval), CSV sales import, lost sales, financial and inventory health analytics, market basket analysis; (later) forecasts and planning tools |
+| Sales staff | View products, stock and sales; record sales; sales and seasonality figures on the dashboard; (later) see alerts |

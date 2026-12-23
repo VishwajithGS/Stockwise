@@ -150,9 +150,62 @@ frontend/src/
 - **API/UI:** `ProductRead.is_forecast_product`; `GET /api/products?forecast=true`; a "Forecast product" badge on product detail.
 - **Tests:** 186 pass (72 new) for the cleaning rules, aggregation, forecast-selection cutoff, categories, synthetic plan, COPY seed, batch inventory, and the reset/no-leak tests. Breaking the cutoff on purpose makes the leak tests fail.
 - **Notes:** the default start 2011-01-03 has no transactions (the shop reopened on 2011-01-04). Times are stored as UTC.
-- **Next (2b):**
-  - Replay engine (`app/simulation/engine.py` + DB runner), with the replay of day D added to `set_start_date`.
-  - Advance by 1/7/30 days as APScheduler jobs (`job_runs`).
-  - `lost_sales`.
-  - Sales API and pages (manual sale, CSV import), purchase orders with events, on-order quantity.
-  - Clock widget and Settings page (including the cleaning report from `data_import_runs`).
+
+### Phase 2b: Simulation clock, sales, purchase orders, jobs (done, 2026-12-23)
+- **Dependencies:** `apscheduler==3.11.4`, `python-multipart==0.0.37`.
+- **Migration `0003`:** `job_runs`, `lost_sales`, `purchase_orders`, `purchase_order_items`, `purchase_order_events` (status timeline), and the `manual_sale_invoice_seq` sequence.
+- **Replay engine (`app/simulation/`):**
+  - `engine.simulate_day(day, stock, arrivals, demand_lines, policy)` is pure. It receives arrivals first, then fills demand in time order up to stock (partial fulfilment), and records the rest as lost. It doesn't mutate its input. `OrderingPolicy` is a no-op hook for Phase 6 backtesting.
+  - `db_runner.replay_day(db, day)` loads demand from `historical_sales` (active products only) and ORDERED purchase orders due on or before the day. It saves through one `apply_stock_changes` call and writes SIMULATED sales, lost sales, deliveries and events, then moves `sim_date`. It flushes; the caller commits.
+  - `simulation_service.reset_timeline` also replays day D. `advance_days` commits after each day, so a failure leaves the clock on the last completed day; it stops at the end of the data.
+- **Jobs (`app/jobs/`):**
+  - `registry.register_job_type(name, uses_clock_lock=…)` lets later phases add job types; import their module in `jobs/__init__.register_all()`.
+  - `runner` runs jobs on an APScheduler `BackgroundScheduler` (started in the FastAPI lifespan), or inline when `JOBS_RUN_INLINE` is set (tests).
+  - `job_service.enqueue` claims the clock lock with an atomic `UPDATE … WHERE NOT is_running` (409 `clock_busy`). On startup, PENDING/RUNNING jobs are marked FAILED and the lock is released.
+  - Writes (manual sales, imports, purchase order actions) are refused with 409 while a clock job runs.
+- **API:**
+  - Clock: `GET /simulation/clock` (today, start date, running flag, active and last job, allowed range, days remaining). `POST /simulation/start-date` (OWNER, needs `confirm: true`) and `POST /simulation/advance {days: 1|7|30}` (managers) return 202 with a job. `GET /jobs`, `GET /jobs/{id}`.
+  - `GET /settings`, `GET /data/cleaning-report` (managers).
+  - Sales: `GET /sales` (any role; date, product and source filters; GBP totals; never past the end of today). `POST /sales` (any role; multi-line, all-or-nothing, 409 if stock is short, list price, `MAN-######` invoices). `POST /sales/import/preview` and `/confirm` (managers; multipart CSV, the dataset cleaning rules, skipped rows with reasons).
+  - `GET /lost-sales` (managers; labelled as an estimate).
+  - Purchase orders: list, get, create (DRAFT), PUT (DRAFT only), approve (OWNER), mark-ordered, mark-delivered, cancel. Responses include `allowed_actions`. The lead time is seeded by `[SYNTHETIC_SEED, po id]`.
+  - `ProductRead.on_order` = APPROVED + ORDERED quantities.
+- **Frontend:**
+  - Top bar `ClockWidget`: Advance +1/+7/+30 for managers, polls every second while a job runs, shows a progress bar, then the result or error. `useRefreshWhenClockJobEnds` refreshes every query when a clock job finishes.
+  - Settings page (OWNER): start date picker limited to the allowed range, with a reset dialog where you type RESET; recent jobs; assumptions with Synthetic badges; the full cleaning report.
+  - Sales page (filters in the URL, totals, Record sale modal) and a CSV import page (preview, then confirm).
+  - Purchase order list, create/edit form (products limited to the supplier) and detail page (timeline, role-aware actions).
+  - Product detail shows on-order quantity and, for managers, an estimated lost-sales card.
+  - `ProductPicker` is a shared search component.
+- **Tests:** 283 pass (97 new): pure engine, DB runner and advance (including failure mid-advance), no-leak tests (future rows in `historical_sales`, and future rows inserted directly into `sales` and `lost_sales`), job lifecycle and recovery, concurrent advance 409, purchase order transitions and role matrix, manual sales, CSV preview and confirm.
+  - Removing the today filter from the sales or lost-sales service makes the leak test fail.
+  - Smoke-tested against a real server with the background scheduler, then the dev DB was reset to 2011-01-03.
+- **Real-data timings:** reset about 16 s; advancing 30 days about 19 s.
+- **Notes:**
+  - `backend/.env` still says `SIM_START_DATE=2011-01-01`, so the Settings "default" date shows 2011-01-01 until it is changed to 2011-01-03.
+  - `store_open` exists only in `daily_sales.parquet`, not in the DB. Phase 3 will need it in a table.
+
+### Phase 3: Analytics and market basket analysis (done, 2026-12-23)
+- **Dependencies:** `mlxtend==0.25.0` (pulls scikit-learn, scipy); frontend `recharts` ^3 (own `charts` chunk in `vite.config.js`).
+- **Migration `0004`:**
+  - `store_days` (day, is_open), backfilled from `historical_sales`; the seed rebuilds it (`services/calendar_service.rebuild_store_days`). Missing days count as open.
+  - `daily_stock` (day, product, closing_stock): `db_runner.replay_day(D)` snapshots D−1's closing stock first. Today's value is live `current_stock`.
+  - `association_rules` (job_id, computed_for, antecedent_ids/consequent_ids int arrays, support, confidence, lift, leverage, conviction).
+  - `simulation_state.timeline_id`, incremented by every reset. `reset_timeline` also deletes `daily_stock` and `association_rules`.
+- **Analytics (`services/analytics_service.py`, raw SQL):**
+  - All endpoints take `date_from`/`date_to` (clamped to today; default last 90 days), `category_id`, `product_id`. They read `sales` + `lost_sales`, never `historical_sales`. Per-day averages use open days only.
+  - `GET /analytics/sales` (any role): totals, growth vs the previous equal period, day/week/month series, top products and categories.
+  - `GET /analytics/financial` (managers): revenue, gross profit and margin at current synthetic cost, inventory value (live or from `daily_stock`), holding cost, slow-moving capital (DEAD + OVERSTOCKED), lost revenue; flags `costs_are_synthetic`, `holding_cost_is_synthetic`.
+  - `GET /analytics/inventory-health` (managers): as of today; status/search/sort/pagination; summary per status; thresholds. Thresholds and pure formulas live in `services/inventory_health.py` (not a separate config module).
+  - `GET /analytics/seasonality` (any role): defaults to all history up to today; weekday × month heatmap (revenue per open day), monthly trend by year, Sep–Nov share and peak month.
+- **Market basket:**
+  - `ml/basket.py` (pure): `load_invoice_lines` (historical_sales, 365 days up to today), `build_baskets` (keeps products in ≥ 30 invoices; support over all invoices), `mine_rules` (FP-Growth + association rules).
+  - Job type `analytics.market_basket` (`jobs/analytics_jobs.py`) holds the clock lock; `services/basket_service` stores rules and keeps the last 5 runs. Only runs whose `timeline_id` matches and whose `computed_for` ≤ today are served; stale once today moves on. Runs only on demand.
+  - `GET /analytics/basket` (status), `POST /analytics/basket/run` (202, optional thresholds), `GET /analytics/basket/rules` (search, sort, filters), `GET /products/{id}/frequently-bought-with` (managers).
+- **Frontend:**
+  - Dashboard rewritten (role-aware tiles, 90-day revenue trend, health breakdown, top products, alerts placeholder).
+  - Analytics page `/analytics/:tab?` with Sales, Financial, Inventory health, Seasonality and Basket tabs; filters in the URL; every chart has a table view; Synthetic and Estimate badges; link to the cleaning report (Settings anchor for owners, modal for managers).
+  - Settings: "Run basket analysis now" in recent jobs; cleaning report extracted to `components/CleaningReport.jsx`. Product detail: "Frequently bought with". Clock widget labels the basket job.
+- **Tests:** 348 pass (65 new): health classification and formulas, analytics cutoff (future rows in `sales`, `lost_sales`, `daily_stock` and `historical_sales` change nothing), open-day averages, financial figures by hand, `daily_stock` from the replay, basket format, no future invoices, staleness, timeline invalidation, pruning, 409 while the clock is busy, roles. Removing the today clamp or the basket upper bound makes 4 tests fail.
+- **Real-data timings** (after a 30-day advance): sales 0.4 s, financial 0.4–0.6 s, health 0.2–1.2 s, seasonality 0.2–0.8 s, basket job ~14 s (19,533 baskets, 2,438 products, 1,469 rules). Dev DB reset to 2011-01-03 afterwards.
+- **Notes:** `backend/.env` may still say `SIM_START_DATE=2011-01-01`. Days of cover counts open days while lead time counts calendar days (LOW is slightly conservative). Gross profit uses today's synthetic cost for all past sales.

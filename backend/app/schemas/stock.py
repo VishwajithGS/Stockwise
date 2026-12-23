@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import datetime
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -50,7 +50,3 @@ class StockAdjustmentResult(BaseModel):
     product: ProductRead
     movement: StockMovementRead
 
-
-class ClockRead(BaseModel):
-    today: date
-    is_default: bool = Field(description="True when no simulation date has been set yet.")

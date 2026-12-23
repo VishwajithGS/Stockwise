@@ -1,19 +1,28 @@
 """Moving the simulation clock.
 
-set_start_date() starts a new timeline at date D:
-  1. Deletes the old timeline: every sale and every stock movement (stock -> 0).
+Starting a new timeline at date D (reset_timeline):
+  1. Deletes the old timeline: sales, lost sales, purchase orders, every stock
+     movement (stock -> 0), daily stock snapshots and market basket rules. Users,
+     products, suppliers, settings and job history stay. timeline_id goes up by one.
   2. Copies dataset history strictly before D from historical_sales into sales
-     (source IMPORTED). Nothing on or after D is copied, so the app cannot see it.
+     (source IMPORTED).
   3. Sets starting stock: STARTING_STOCK_DAYS x each product's average daily units
-     over the STARTING_STOCK_WINDOW_DAYS before D, as INITIAL stock movements. The
-     average is read from the sales just imported, i.e. only from data before D.
-  4. Sets the clock: sim_date = start_date = D.
+     over the STARTING_STOCK_WINDOW_DAYS before D, as INITIAL stock movements,
+     computed from the sales just imported (data before D only).
+  4. Sets sim_date = start_date = D and replays day D.
 
-Users, products, suppliers, categories and settings are kept. Replaying day D
-itself and advancing the clock arrive with the replay engine (Phase 2b).
+When the clock shows D, day D has been replayed. Advancing replays D+1, D+2, ...
+committing after each day.
+
+The API never runs these inside a request: request_start_date() / request_advance()
+validate and queue a background job (app/jobs/simulation_jobs.py). set_start_date()
+and advance() run synchronously for the seed CLI and the tests; both hold the
+clock lock while they work.
 """
 
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 
 from sqlalchemy import delete, func, insert, literal, select
@@ -22,11 +31,22 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.errors import BadRequestError, ConflictError
 from app.models.enums import MovementReason, SaleSource
+from app.models.analytics import AssociationRule, DailyStock
+from app.models.job_run import JobRun
+from app.models.lost_sale import LostSale
 from app.models.product import Product
+from app.models.purchase_order import PurchaseOrder
 from app.models.sale import HistoricalSale, Sale
-from app.models.simulation_state import SimulationState
-from app.services import clock_service, inventory_service
+from app.models.user import User
+from app.services import clock_service, inventory_service, job_service
 from app.services.inventory_service import StockChange
+from app.simulation import db_runner
+
+START_DATE_JOB = "simulation.set_start_date"
+ADVANCE_JOB = "simulation.advance"
+ADVANCE_STEPS = (1, 7, 30)
+
+ProgressFn = Callable[[int, int | None, str | None], None]
 
 
 @dataclass(frozen=True)
@@ -35,6 +55,10 @@ class TimelineReset:
     imported_sales: int
     products_stocked: int
     starting_units: int
+    first_day: db_runner.DaySummary
+
+
+# ---------- dates ----------
 
 
 def history_range(db: Session) -> tuple[date, date] | None:
@@ -57,33 +81,7 @@ def allowed_start_range(db: Session) -> tuple[date, date] | None:
     return first + timedelta(days=settings.STARTING_STOCK_WINDOW_DAYS), last
 
 
-def starting_stock(total_units: int) -> int:
-    """ceil(STARTING_STOCK_DAYS x total_units / STARTING_STOCK_WINDOW_DAYS)."""
-    days, window = settings.STARTING_STOCK_DAYS, settings.STARTING_STOCK_WINDOW_DAYS
-    return (days * total_units + window - 1) // window
-
-
-def _lock_state(db: Session, start: date) -> SimulationState:
-    state = db.execute(
-        select(SimulationState)
-        .where(SimulationState.id == clock_service.STATE_ID)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    ).scalar_one_or_none()
-    if state is None:
-        state = SimulationState(id=clock_service.STATE_ID, sim_date=start, start_date=start)
-        db.add(state)
-        db.flush()
-    elif state.is_running:
-        raise ConflictError(
-            "The simulation clock is busy. Try again when the current run finishes.",
-            code="clock_busy",
-        )
-    return state
-
-
-def set_start_date(db: Session, start: date) -> TimelineReset:
-    """Start a new timeline at `start` (see module docstring). Commits."""
+def validate_start_date(db: Session, start: date) -> None:
     allowed = allowed_start_range(db)
     if allowed and not (allowed[0] <= start <= allowed[1]):
         raise BadRequestError(
@@ -92,10 +90,37 @@ def set_start_date(db: Session, start: date) -> TimelineReset:
             details={"earliest": allowed[0].isoformat(), "latest": allowed[1].isoformat()},
         )
 
-    state = _lock_state(db, start)
+
+def days_remaining(db: Session) -> int | None:
+    """Days the clock can still advance before running out of data."""
+    span = history_range(db)
+    state = clock_service.get_state(db)
+    if span is None or state is None:
+        return None
+    return max((span[1] - state.sim_date).days, 0)
+
+
+def starting_stock(total_units: int) -> int:
+    """ceil(STARTING_STOCK_DAYS x total_units / STARTING_STOCK_WINDOW_DAYS)."""
+    days, window = settings.STARTING_STOCK_DAYS, settings.STARTING_STOCK_WINDOW_DAYS
+    return (days * total_units + window - 1) // window
+
+
+# ---------- the work (callers hold the clock lock) ----------
+
+
+def reset_timeline(db: Session, start: date) -> TimelineReset:
+    """Start a new timeline at `start` (see module docstring). Commits once at the end."""
+    validate_start_date(db, start)
+    state = clock_service.ensure_state(db)
     cutoff = clock_service.day_start(start)
 
-    # 1. Forget the old timeline.
+    # 1. Forget the old timeline (purchase order items and events cascade), and
+    #    everything computed from it.
+    db.execute(delete(AssociationRule))
+    db.execute(delete(DailyStock))
+    db.execute(delete(LostSale))
+    db.execute(delete(PurchaseOrder))
     db.execute(delete(Sale))
     inventory_service.reset_stock_ledger(db)
 
@@ -147,15 +172,151 @@ def set_start_date(db: Session, start: date) -> TimelineReset:
     ]
     inventory_service.apply_stock_changes(db, changes)
 
-    # 4. Move the clock.
+    # 4. Move the clock to D and replay day D.
     state.sim_date = start
     state.start_date = start
-    state.is_running = False
+    state.timeline_id += 1
+    db.flush()
+    first_day = db_runner.replay_day(db, start)
     db.commit()
 
     return TimelineReset(
         start_date=start,
-        imported_sales=int(imported or 0),
+        imported_sales=int(imported),
         products_stocked=len(changes),
         starting_units=sum(c.change for c in changes),
+        first_day=first_day,
     )
+
+
+def advance_days(db: Session, days: int, progress: ProgressFn | None = None) -> dict:
+    """Replay the next `days` days, committing after each one. Stops at the last
+    day of the data. Returns a JSON-serialisable summary."""
+    if days < 1:
+        raise BadRequestError("Days must be at least 1.", code="invalid_days")
+    remaining = days_remaining(db)
+    if remaining is None:
+        raise BadRequestError(
+            "Set a start date before advancing the clock.", code="clock_not_started"
+        )
+    if remaining == 0:
+        raise BadRequestError(
+            "The clock is at the last day of the data; it cannot advance further.",
+            code="end_of_data",
+        )
+
+    steps = min(days, remaining)
+    from_date = clock_service.get_today(db)
+    totals = {"units_sold": 0, "units_lost": 0, "units_received": 0, "purchase_orders_delivered": 0}
+    lost_revenue = 0
+    if progress:
+        progress(0, steps, f"Replaying {steps} day(s)")
+    for i in range(1, steps + 1):
+        day = from_date + timedelta(days=i)
+        summary = db_runner.replay_day(db, day)
+        db.commit()
+        for key in totals:
+            totals[key] += getattr(summary, key)
+        lost_revenue += summary.lost_revenue
+        if progress:
+            progress(i, steps, f"Replayed {day.isoformat()} ({i} of {steps})")
+
+    return {
+        "requested_days": days,
+        "advanced_days": steps,
+        "from_date": from_date.isoformat(),
+        "to_date": (from_date + timedelta(days=steps)).isoformat(),
+        "stopped_at_end_of_data": steps < days,
+        **totals,
+        "lost_revenue": str(lost_revenue),
+    }
+
+
+def reset_summary(result: TimelineReset) -> dict:
+    first = asdict(result.first_day)
+    first["day"] = result.first_day.day.isoformat()
+    first["lost_revenue"] = str(result.first_day.lost_revenue)
+    return {
+        "start_date": result.start_date.isoformat(),
+        "imported_sales": result.imported_sales,
+        "products_stocked": result.products_stocked,
+        "starting_units": result.starting_units,
+        "first_day": first,
+    }
+
+
+# ---------- synchronous entry points (seed CLI, tests) ----------
+
+
+@contextmanager
+def holding_clock(db: Session) -> Iterator[None]:
+    """Claim the clock lock for the duration of the block (409 if it is busy)."""
+    clock_service.ensure_state(db)
+    if not clock_service.try_claim_lock(db):
+        db.rollback()
+        raise ConflictError(
+            "The simulation clock is busy. Try again when the current run finishes.",
+            code="clock_busy",
+        )
+    db.commit()
+    try:
+        yield
+    finally:
+        db.rollback()
+        clock_service.release_lock(db)
+        db.commit()
+
+
+def set_start_date(db: Session, start: date) -> TimelineReset:
+    validate_start_date(db, start)
+    with holding_clock(db):
+        return reset_timeline(db, start)
+
+
+def advance(db: Session, days: int) -> dict:
+    with holding_clock(db):
+        return advance_days(db, days)
+
+
+# ---------- API entry points: validate, then queue a background job ----------
+
+
+def request_start_date(db: Session, start: date, user: User) -> JobRun:
+    validate_start_date(db, start)
+    return job_service.enqueue(db, START_DATE_JOB, {"start_date": start.isoformat()}, user)
+
+
+def request_advance(db: Session, days: int, user: User) -> JobRun:
+    if days not in ADVANCE_STEPS:
+        raise BadRequestError(
+            f"Days must be one of {', '.join(map(str, ADVANCE_STEPS))}.", code="invalid_days"
+        )
+    remaining = days_remaining(db)
+    if remaining is None or clock_service.is_default(db):
+        raise BadRequestError("Set a start date before advancing the clock.", code="clock_not_started")
+    if remaining == 0:
+        raise BadRequestError(
+            "The clock is at the last day of the data; it cannot advance further.",
+            code="end_of_data",
+        )
+    return job_service.enqueue(db, ADVANCE_JOB, {"days": days}, user)
+
+
+def clock_status(db: Session) -> dict:
+    state = clock_service.get_state(db)
+    span = history_range(db)
+    allowed = allowed_start_range(db)
+    return {
+        "today": clock_service.get_today(db),
+        "start_date": state.start_date if state else None,
+        "is_default": state is None,
+        "is_running": bool(state and state.is_running),
+        "active_job": job_service.active_clock_job(db),
+        "last_job": job_service.last_clock_job(db),
+        "data_first_day": span[0] if span else None,
+        "data_last_day": span[1] if span else None,
+        "earliest_start": allowed[0] if allowed else None,
+        "latest_start": allowed[1] if allowed else None,
+        "days_remaining": days_remaining(db),
+        "default_start_date": settings.SIM_START_DATE,
+    }

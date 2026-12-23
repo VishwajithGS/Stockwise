@@ -1,11 +1,15 @@
 """Import every model here so Alembic and create_all see the full metadata."""
 
+from app.models.analytics import AssociationRule, DailyStock, StoreDay
 from app.models.app_settings import AppSettings
 from app.models.base import Base
 from app.models.category import Category
 from app.models.data_import_run import DataImportRun
-from app.models.enums import MovementReason, Role, SaleSource
+from app.models.enums import JobStatus, MovementReason, PurchaseOrderStatus, Role, SaleSource
+from app.models.job_run import JobRun
+from app.models.lost_sale import LostSale
 from app.models.product import Product
+from app.models.purchase_order import PurchaseOrder, PurchaseOrderEvent, PurchaseOrderItem
 from app.models.sale import HistoricalSale, Sale
 from app.models.simulation_state import SimulationState
 from app.models.stock_movement import StockMovement
@@ -14,17 +18,27 @@ from app.models.user import User
 
 __all__ = [
     "AppSettings",
+    "AssociationRule",
     "Base",
     "Category",
+    "DailyStock",
     "DataImportRun",
     "HistoricalSale",
+    "JobRun",
+    "JobStatus",
+    "LostSale",
     "MovementReason",
     "Product",
+    "PurchaseOrder",
+    "PurchaseOrderEvent",
+    "PurchaseOrderItem",
+    "PurchaseOrderStatus",
     "Role",
     "Sale",
     "SaleSource",
     "SimulationState",
     "StockMovement",
+    "StoreDay",
     "Supplier",
     "User",
 ]

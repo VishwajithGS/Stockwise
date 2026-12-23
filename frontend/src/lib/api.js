@@ -103,4 +103,56 @@ export const productsApi = {
 
 export const clockApi = {
   get: () => api.get('/simulation/clock').then(data),
+  /** Returns 202 with the job that resets the timeline. */
+  setStartDate: (start_date) => api.post('/simulation/start-date', { start_date, confirm: true }).then(data),
+  /** Returns 202 with the job that replays `days` days (1, 7 or 30). */
+  advance: (days) => api.post('/simulation/advance', { days }).then(data),
+}
+
+export const jobsApi = {
+  list: (params) => api.get('/jobs', { params: clean(params) }).then(data),
+  get: (id) => api.get(`/jobs/${id}`).then(data),
+}
+
+export const settingsApi = {
+  get: () => api.get('/settings').then(data),
+  cleaningReport: () => api.get('/data/cleaning-report').then(data),
+}
+
+function upload(url, file) {
+  const form = new FormData()
+  form.append('file', file)
+  return api.post(url, form).then(data)
+}
+
+export const salesApi = {
+  list: (params) => api.get('/sales', { params: clean(params) }).then(data),
+  create: (lines) => api.post('/sales', { lines }).then(data),
+  importPreview: (file) => upload('/sales/import/preview', file),
+  importConfirm: (file) => upload('/sales/import/confirm', file),
+}
+
+export const lostSalesApi = {
+  list: (params) => api.get('/lost-sales', { params: clean(params) }).then(data),
+}
+
+export const purchaseOrdersApi = {
+  list: (params) => api.get('/purchase-orders', { params: clean(params) }).then(data),
+  get: (id) => api.get(`/purchase-orders/${id}`).then(data),
+  create: (body) => api.post('/purchase-orders', body).then(data),
+  update: (id, body) => api.put(`/purchase-orders/${id}`, body).then(data),
+  /** action: approve | mark-ordered | mark-delivered | cancel */
+  act: (id, action, note) => api.post(`/purchase-orders/${id}/${action}`, note ? { note } : {}).then(data),
+}
+
+export const analyticsApi = {
+  sales: (params) => api.get('/analytics/sales', { params: clean(params) }).then(data),
+  financial: (params) => api.get('/analytics/financial', { params: clean(params) }).then(data),
+  health: (params) => api.get('/analytics/inventory-health', { params: clean(params) }).then(data),
+  seasonality: (params) => api.get('/analytics/seasonality', { params: clean(params) }).then(data),
+  basketStatus: () => api.get('/analytics/basket').then(data),
+  /** Returns 202 with the queued job. */
+  basketRun: (body) => api.post('/analytics/basket/run', body ?? {}).then(data),
+  basketRules: (params) => api.get('/analytics/basket/rules', { params: clean(params) }).then(data),
+  frequentlyBoughtWith: (productId) => api.get(`/products/${productId}/frequently-bought-with`).then(data),
 }
