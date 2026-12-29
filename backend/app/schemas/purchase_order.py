@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.core.config import settings
+from app.core import business
 from app.models.enums import PurchaseOrderStatus
 from app.schemas.common import ORMModel
 from app.schemas.product import Money
@@ -11,7 +11,7 @@ from app.schemas.stock import MovementUser
 
 
 def _currency() -> str:
-    return settings.CURRENCY
+    return business.currency()
 
 
 class PurchaseOrderItemIn(BaseModel):

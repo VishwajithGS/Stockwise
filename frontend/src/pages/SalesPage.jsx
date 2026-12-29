@@ -11,7 +11,7 @@ import { useClock } from '../hooks/useClock'
 import { useProduct } from '../hooks/useProducts'
 import { useSales } from '../hooks/useSales'
 import { errorMessage } from '../lib/api'
-import { formatDate, formatDateTime, formatNumber } from '../lib/format'
+import { currencyCode, formatDate, formatDateTime, formatNumber } from '../lib/format'
 import { MANAGERS } from '../lib/roles'
 import { SALE_SOURCES } from '../lib/sales'
 
@@ -58,8 +58,11 @@ export default function SalesPage() {
         title="Sales"
         subtitle={
           <>
-            Sales up to the end of simulated today{clock ? ` (${formatDate(clock.today)})` : ''}, newest first. Dataset sales after today appear as the clock
-            advances. Amounts in GBP.
+            {clock?.mode === 'LIVE'
+              ? `Sales up to today (${formatDate(clock.today)}), newest first.`
+              : <>Sales up to the end of simulated today{clock ? ` (${formatDate(clock.today)})` : ''}, newest first. Dataset sales after today appear as the clock
+                advances.</>}{' '}
+            Amounts in {currencyCode()}.
           </>
         }
         actions={
@@ -131,7 +134,7 @@ export default function SalesPage() {
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
         <Tile label="Sale lines">{totals ? formatNumber(totals.lines) : '…'}</Tile>
         <Tile label="Units sold">{totals ? formatNumber(totals.units) : '…'}</Tile>
-        <Tile label="Revenue (GBP)">{totals ? <Money value={totals.revenue} currency={totals.currency} /> : '…'}</Tile>
+        <Tile label={`Revenue (${currencyCode()})`}>{totals ? <Money value={totals.revenue} currency={totals.currency} /> : '…'}</Tile>
       </div>
 
       <div className="card overflow-hidden">

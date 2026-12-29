@@ -4,16 +4,19 @@ import Money from '../components/Money'
 import Pagination from '../components/Pagination'
 import PurchaseOrderStatusBadge from '../components/PurchaseOrderStatusBadge'
 import { EmptyState, ErrorAlert, LoadingState, PageHeader, SyntheticBadge } from '../components/ui'
+import { useClock } from '../hooks/useClock'
 import { usePurchaseOrders } from '../hooks/usePurchaseOrders'
 import { useSupplierOptions } from '../hooks/useSuppliers'
 import { errorMessage } from '../lib/api'
-import { formatDate, formatNumber } from '../lib/format'
+import { currencyCode, formatDate, formatNumber } from '../lib/format'
 import { PO_STATUS_ORDER, PO_STATUSES } from '../lib/purchaseOrders'
 
 const PAGE_SIZE = 20
 
 export default function PurchaseOrdersPage() {
   const navigate = useNavigate()
+  const { data: clock } = useClock()
+  const live = clock?.mode === 'LIVE'
   const [params, setParams] = useSearchParams()
   const filters = {
     status: params.get('status') || '',
@@ -34,7 +37,7 @@ export default function PurchaseOrdersPage() {
     <>
       <PageHeader
         title="Purchase orders"
-        subtitle="Draft → approved (owner) → ordered → delivered. Costs in GBP; supplier lead times are synthetic."
+        subtitle={`Draft → approved (owner) → ordered → delivered. Costs in ${currencyCode()}${live ? '.' : '; supplier lead times are synthetic.'}`}
         actions={
           <Link to="/purchase-orders/new" className="btn btn-primary">
             New purchase order

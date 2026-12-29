@@ -1,6 +1,6 @@
 import { ErrorAlert, LoadingState } from '../../components/ui'
 import { errorMessage } from '../../lib/api'
-import { formatDate } from '../../lib/format'
+import { currencyCode, formatDate } from '../../lib/format'
 
 /** Loading / error wrapper for a query; renders children(data) when ready. */
 export function QueryState({ query, children }) {
@@ -13,7 +13,7 @@ export function PeriodNote({ period }) {
   return (
     <p className="mb-4 text-xs text-slate-500">
       {formatDate(period.date_from)} – {formatDate(period.date_to)} · {period.days} days
-      {period.open_days != null && ` (${period.open_days} open)`} · amounts in GBP
+      {period.open_days != null && ` (${period.open_days} open)`} · amounts in {currencyCode()}
     </p>
   )
 }

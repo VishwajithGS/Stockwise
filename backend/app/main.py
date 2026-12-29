@@ -10,7 +10,7 @@ from app.core import db as core_db
 from app.core.config import settings
 from app.core.errors import register_exception_handlers
 from app.jobs import register_all, runner
-from app.services import job_service
+from app.services import job_service, live_service
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("stockwise")
@@ -28,6 +28,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     except Exception:  # noqa: BLE001 - the API should still start (e.g. before migrations)
         logger.exception("Could not check for interrupted jobs")
     runner.start_scheduler()
+    # Live mode: check every few minutes whether tonight's refresh is due (and once
+    # right away, so a night missed while the server was down runs now).
+    runner.schedule_interval(live_service.tick, settings.LIVE_TICK_MINUTES, "live-nightly-tick")
     yield
     runner.shutdown_scheduler()
 
@@ -37,7 +40,8 @@ def create_app() -> FastAPI:
         title=settings.APP_NAME,
         version=settings.APP_VERSION,
         description="Predictive inventory decisions for small and medium retailers. "
-        f"All money values are in {settings.CURRENCY}.",
+        f"Money values are in {settings.CURRENCY} in simulation mode and in the business's "
+        "own currency in live mode; every money response names its currency.",
         lifespan=lifespan,
     )
     app.add_middleware(

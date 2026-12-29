@@ -26,7 +26,7 @@ def list_sales(
     page_size: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
-    """Sales up to the end of simulated today, newest first, with totals in GBP."""
+    """Sales up to the end of simulated today, newest first, with totals in the business currency."""
     return sale_service.list_sales(
         db,
         date_from=date_from,

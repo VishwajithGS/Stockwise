@@ -3,6 +3,7 @@ import { useLocation } from 'react-router'
 
 import CleaningReport from '../components/CleaningReport'
 import Modal from '../components/Modal'
+import WorkspaceSection from '../components/workspace/WorkspaceSection'
 import { Badge, EmptyState, ErrorAlert, LoadingState, PageHeader, SyntheticBadge } from '../components/ui'
 import { useClock, useSetStartDate } from '../hooks/useClock'
 import { useRunBasket } from '../hooks/useAnalytics'
@@ -15,6 +16,12 @@ const JOB_LABELS = {
   'simulation.advance': 'Advance clock',
   'simulation.set_start_date': 'New timeline',
   'analytics.market_basket': 'Market basket analysis',
+  'forecast.generate': 'Forecast update',
+  'forecast.train': 'Model retraining',
+  'decisions.generate': 'Recommendations update',
+  'backtest.run': 'Strategy backtest',
+  'live.nightly': 'Nightly refresh',
+  'workspace.reload_dataset': 'Reload simulation dataset',
 }
 const JOB_TONES = { PENDING: 'slate', RUNNING: 'blue', SUCCEEDED: 'green', FAILED: 'red' }
 
@@ -241,7 +248,7 @@ function JobsSection() {
 function AssumptionsSection() {
   const settings = useSettings()
   return (
-    <Section title="Business assumptions" subtitle="Values used by costs, analytics and the simulation. Money is in GBP.">
+    <Section title="Business assumptions" subtitle="Values used by costs, analytics and the simulation. Money is in GBP (the dataset's currency).">
       {settings.isError ? (
         <ErrorAlert onRetry={settings.refetch}>{errorMessage(settings.error)}</ErrorAlert>
       ) : settings.isPending ? (
@@ -271,6 +278,8 @@ function AssumptionsSection() {
 
 export default function SettingsPage() {
   const { hash } = useLocation()
+  const { data: clock } = useClock()
+  const live = clock?.mode === 'LIVE'
   // Links such as /settings#cleaning-report land on that section.
   useEffect(() => {
     if (!hash) return
@@ -280,13 +289,21 @@ export default function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="Settings" subtitle="Simulation clock, business assumptions and the data cleaning report." />
-      <ClockSection />
+      <PageHeader
+        title="Settings"
+        subtitle={live ? 'Data mode, business settings and background jobs.' : 'Data mode, simulation clock, business assumptions and the data cleaning report.'}
+      />
+      <WorkspaceSection Section={Section} />
+      {!live && <ClockSection />}
       <JobsSection />
-      <AssumptionsSection />
-      <div id="cleaning-report">
-        <CleaningReport />
-      </div>
+      {!live && (
+        <>
+          <AssumptionsSection />
+          <div id="cleaning-report">
+            <CleaningReport />
+          </div>
+        </>
+      )}
     </>
   )
 }

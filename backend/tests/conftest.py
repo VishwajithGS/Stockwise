@@ -25,7 +25,8 @@ from app.core import db as core_db
 from app.core.db import get_db
 from app.core.security import create_access_token, hash_password
 from app.main import app
-from app.models import HistoricalSale, Product, Role, User
+from app.core import business
+from app.models import Base, HistoricalSale, Product, Role, User
 from app.models.enums import MovementReason
 from app.services.inventory_service import apply_stock_change
 
@@ -36,6 +37,12 @@ TEST_PASSWORD = "password123"
 settings.BCRYPT_ROUNDS = 4
 # Background jobs run inside the request that starts them, so tests are deterministic.
 settings.JOBS_RUN_INLINE = True
+# Decision runs are tested in test_decision_service.py, which turns them on.
+settings.DECISIONS_AFTER_CLOCK_JOBS = False
+# Model files and reports from tests go to a temporary folder, never backend/artifacts.
+import tempfile as _tempfile  # noqa: E402
+
+settings.ARTIFACTS_DIR = Path(_tempfile.mkdtemp(prefix="stockwise-test-artifacts-"))
 
 _test_url = make_url(settings.TEST_DATABASE_URL)
 if not (_test_url.database or "").endswith("_test"):
@@ -68,15 +75,12 @@ def _schema() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _clean_tables() -> Iterator[None]:
     yield
+    # Every table of the models, so a table added later is emptied too.
+    tables = ", ".join(sorted(Base.metadata.tables))
     with engine.begin() as conn:
-        conn.execute(
-            text(
-                "TRUNCATE association_rules, daily_stock, store_days, lost_sales, purchase_order_events, purchase_order_items, "
-                "purchase_orders, job_runs, sales, historical_sales, stock_movements, products, "
-                "suppliers, categories, users, simulation_state, app_settings, data_import_runs "
-                "RESTART IDENTITY CASCADE"
-            )
-        )
+        conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+    # A live-mode test sets the business context in this thread: never let it leak.
+    business.set_context(business.SIMULATION_CONTEXT)
 
 
 @pytest.fixture

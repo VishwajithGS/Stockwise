@@ -5,6 +5,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core import business
 from app.core.config import settings
 from app.core.errors import NotFoundError
 from app.data.synthetic import HOLDING_COST_RATE
@@ -18,7 +19,9 @@ def get_settings(db: Session) -> SettingsRead:
     return SettingsRead(
         holding_cost_rate=row.holding_cost_rate if row else Decimal(HOLDING_COST_RATE),
         holding_cost_is_synthetic=row.holding_cost_is_synthetic if row else True,
-        currency=settings.CURRENCY,
+        ordering_cost=row.ordering_cost if row else Decimal("20.00"),
+        ordering_cost_is_synthetic=row.ordering_cost_is_synthetic if row else True,
+        currency=business.currency(),
         starting_stock_days=settings.STARTING_STOCK_DAYS,
         starting_stock_window_days=settings.STARTING_STOCK_WINDOW_DAYS,
         synthetic_seed=settings.SYNTHETIC_SEED,

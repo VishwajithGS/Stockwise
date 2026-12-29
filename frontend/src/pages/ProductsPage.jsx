@@ -11,7 +11,7 @@ import { useDebounce } from '../hooks/useDebounce'
 import { useProducts } from '../hooks/useProducts'
 import { useSupplierOptions } from '../hooks/useSuppliers'
 import { errorMessage } from '../lib/api'
-import { formatNumber } from '../lib/format'
+import { currencyCode, formatNumber } from '../lib/format'
 import { MANAGERS } from '../lib/roles'
 
 const PAGE_SIZE = 20
@@ -54,7 +54,7 @@ export default function ProductsPage() {
     <>
       <PageHeader
         title="Products"
-        subtitle="Prices and costs in GBP."
+        subtitle={`Prices and costs in ${currencyCode()}.`}
         actions={
           isManager && (
             <Link to="/products/new" className="btn btn-primary">

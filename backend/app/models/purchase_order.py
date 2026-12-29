@@ -47,7 +47,12 @@ class PurchaseOrder(TimestampMixin, Base):
     ordered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Actual lead time drawn when the order was placed (synthetic, see ASSUMPTIONS.md)
     lead_time_days: Mapped[int | None] = mapped_column(Integer)
+    # The date the supplier promised (today + its average lead time, rounded up).
     expected_arrival: Mapped[date | None] = mapped_column(Date, index=True)
+    # When the goods really arrive: today + a lead time drawn with the supplier's
+    # variability. Simulation-only and hidden from the API until delivery; the replay
+    # delivers on this date, so an order can be late (OVERDUE_DELIVERY alerts).
+    actual_arrival: Mapped[date | None] = mapped_column(Date)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

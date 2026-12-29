@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import insert, select, text
+from sqlalchemy import func, insert, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.enums import MovementReason, PurchaseOrderStatus, SaleSource
@@ -66,13 +66,15 @@ def load_demand(db: Session, day: date) -> list[DemandLine]:
 
 
 def load_arrivals(db: Session, day: date) -> tuple[list[PurchaseOrder], list[Arrival]]:
-    """ORDERED purchase orders due on or before `day` (locked until commit)."""
+    """ORDERED purchase orders that really arrive on or before `day` (locked until
+    commit). The real date is actual_arrival; expected_arrival is only the promise
+    (orders created before actual_arrival existed use the promise)."""
     orders = list(
         db.scalars(
             select(PurchaseOrder)
             .where(
                 PurchaseOrder.status == PurchaseOrderStatus.ORDERED,
-                PurchaseOrder.expected_arrival <= day,
+                func.coalesce(PurchaseOrder.actual_arrival, PurchaseOrder.expected_arrival) <= day,
             )
             .order_by(PurchaseOrder.id)
             .with_for_update()
@@ -95,7 +97,9 @@ def replay_day(db: Session, day: date) -> DaySummary:
 
     First it records the closing stock of the previous day (when that day belongs
     to the timeline): everything done while the clock showed it is final now.
+    Simulation only: live data is never replayed.
     """
+    clock_service.require_simulation(db, "Replaying a day")
     state = db.get(SimulationState, clock_service.STATE_ID)
     previous = day - timedelta(days=1)
     if previous >= state.start_date:

@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select
 
-from app.models import MovementReason, Role, SimulationState, StockMovement, Supplier
+from app.models import MovementReason, PurchaseOrder, Role, SimulationState, StockMovement, Supplier
 from app.services import purchase_order_service, simulation_service
 from tests.conftest import START
 
@@ -77,10 +77,13 @@ def test_full_workflow_to_delivery(client, db, owner, manager, setup):
 
     ordered = act(client, manager, po["id"], "mark-ordered").json()
     assert ordered["status"] == "ORDERED"
-    lead = ordered["lead_time_days"]
-    assert lead >= 1
-    assert ordered["expected_arrival"] == (START + timedelta(days=lead)).isoformat()
-    assert lead == purchase_order_service.draw_lead_time(po["id"], 6, 1.5)  # seeded by id
+    # The supplier's promise: its average lead time (6), rounded up.
+    assert ordered["lead_time_days"] == 6
+    assert ordered["expected_arrival"] == (START + timedelta(days=6)).isoformat()
+    assert "actual_arrival" not in ordered  # the real date stays hidden
+    row = db.get(PurchaseOrder, po["id"])
+    actual = purchase_order_service.draw_lead_time(po["id"], 6, 1.5)  # seeded by id
+    assert row.actual_arrival == START + timedelta(days=actual)
 
     delivered = act(client, manager, po["id"], "mark-delivered").json()
     assert delivered["status"] == "DELIVERED"
@@ -93,15 +96,33 @@ def test_full_workflow_to_delivery(client, db, owner, manager, setup):
     }
 
 
-def test_replay_delivers_on_the_arrival_day(client, db, owner, manager, setup):
+def test_replay_delivers_on_the_actual_arrival_day(client, db, owner, manager, setup):
     po = create(client, manager, setup).json()
     act(client, owner, po["id"], "approve")
-    ordered = act(client, manager, po["id"], "mark-ordered").json()
-    simulation_service.advance(db, ordered["lead_time_days"])
+    act(client, manager, po["id"], "mark-ordered")
+    actual = purchase_order_service.draw_lead_time(po["id"], 6, 1.5)
+    if actual > 1:
+        simulation_service.advance(db, actual - 1)
+        assert client.get(f"/api/purchase-orders/{po['id']}", headers=manager).json()["status"] == "ORDERED"
+    simulation_service.advance(db, 1)
     after = client.get(f"/api/purchase-orders/{po['id']}", headers=manager).json()
     assert after["status"] == "DELIVERED"
-    assert after["delivered_at"][:10] == ordered["expected_arrival"]
+    assert after["delivered_at"][:10] == (START + timedelta(days=actual)).isoformat()
     assert after["events"][-1]["note"] == "Received (simulation)"
+
+
+def test_late_delivery_arrives_after_the_promise(client, db, owner, manager, setup):
+    """With lead time variability, some orders arrive after the promised date."""
+    po = create(client, manager, setup).json()
+    act(client, owner, po["id"], "approve")
+    act(client, manager, po["id"], "mark-ordered")
+    row = db.get(PurchaseOrder, po["id"])
+    row.actual_arrival = row.expected_arrival + timedelta(days=3)  # a late supplier
+    db.commit()
+    simulation_service.advance(db, 6)
+    assert client.get(f"/api/purchase-orders/{po['id']}", headers=manager).json()["status"] == "ORDERED"
+    simulation_service.advance(db, 3)
+    assert client.get(f"/api/purchase-orders/{po['id']}", headers=manager).json()["status"] == "DELIVERED"
 
 
 @pytest.mark.parametrize(

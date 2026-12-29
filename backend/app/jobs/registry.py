@@ -14,6 +14,11 @@ the way (the clock advance commits once per simulated day).
 uses_clock_lock=True makes the type exclusive with every other clock run: the
 lock (simulation_state.is_running) is claimed when the job is queued, so a
 second request is refused at once with 409, and released when the run ends.
+
+A handler may call ctx.chain(type, params) to queue a follow-up job when it
+succeeds (forecasts after an advance). The follow-up records parent_job_id. If
+both jobs use the clock lock, the lock passes straight to the follow-up, so no
+other clock job can start in between.
 """
 
 from collections.abc import Callable
@@ -29,6 +34,11 @@ class JobContext:
     params: dict[str, Any]
     db: Session
     _report: Callable[[int, int | None, str | None], None] = field(repr=False)
+    next_job: tuple[str, dict[str, Any]] | None = None
+
+    def chain(self, job_type: str, params: dict[str, Any] | None = None) -> None:
+        """Queue `job_type` after this job succeeds (ignored if it fails)."""
+        self.next_job = (job_type, dict(params or {}))
 
     def progress(self, done: int, total: int | None = None, message: str | None = None) -> None:
         """Record progress; visible to pollers immediately (separate transaction)."""

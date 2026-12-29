@@ -1,14 +1,16 @@
 import { NavLink, Outlet } from 'react-router'
 
 import { useAuth } from '../hooks/useAuth'
-import { useRefreshWhenClockJobEnds } from '../hooks/useClock'
+import { useBusinessCurrency, useClock, useRefreshWhenClockJobEnds } from '../hooks/useClock'
 import { NAV_ITEMS } from '../lib/nav'
 import { ROLE_LABELS } from '../lib/roles'
+import AlertBell from './AlertBell'
 import ClockWidget from './ClockWidget'
 
 function Sidebar() {
   const { can } = useAuth()
-  const items = NAV_ITEMS.filter((item) => can(item.roles))
+  const { data: clock } = useClock()
+  const items = NAV_ITEMS.filter((item) => can(item.roles) && (!item.liveOnly || clock?.mode === 'LIVE'))
 
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-white">
@@ -42,12 +44,14 @@ function Sidebar() {
 
 function Topbar() {
   const { user, logout } = useAuth()
+  useBusinessCurrency()
   useRefreshWhenClockJobEnds()
 
   return (
     <header className="flex h-14 items-center justify-between gap-4 border-b border-slate-200 bg-white px-6">
       <ClockWidget />
       <div className="flex shrink-0 items-center gap-4">
+        <AlertBell />
         <div className="text-right leading-tight">
           <div className="text-sm font-medium text-slate-900">{user?.name}</div>
           <div className="text-xs text-slate-500">{ROLE_LABELS[user?.role]}</div>

@@ -21,13 +21,14 @@ movements (recorded at the simulated "now"; each sale keeps its CSV time).
 
 import io
 from dataclasses import dataclass
-from datetime import date, timezone
+from datetime import date
 from decimal import Decimal
 
 import pandas as pd
 from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Session
 
+from app.core import business
 from app.core.config import settings
 from app.core.errors import BadRequestError
 from app.data.cleaning import first_failing_rule
@@ -55,7 +56,7 @@ REASON_MESSAGES = {
     "cancelled_originals": "Cancelled later in the same file.",
     "unknown_product": "No product with this stock code.",
     "product_inactive": "The product is inactive.",
-    "before_start_date": "Dated before the simulation start date.",
+    "before_start_date": "Dated before the timeline started (the simulation start date, or the day live setup started).",
     "after_today": "Dated after simulated today.",
     "insufficient_stock": "Not enough stock for this row.",
 }
@@ -129,7 +130,9 @@ def _check(db: Session, df: pd.DataFrame, *, lock: bool) -> _Checked:
     state = clock_service.get_state(db)
     if state is None:
         raise BadRequestError("Set a start date before importing sales.", code="clock_not_started")
-    date_from, date_to = state.start_date, state.sim_date
+    # Simulation: the timeline's start date to simulated today. Live: the day live
+    # setup started (start_date is set to it) to today.
+    date_from, date_to = state.start_date, clock_service.get_today(db)
 
     reasons = first_failing_rule(df)
 
@@ -189,7 +192,8 @@ def _row(r, products: dict[str, Product]) -> dict:
         "product_name": product.name if product else None,
         "quantity": int(qty) if qty is not None else None,
         "unit_price": Decimal(str(round(price, 2))) if price is not None else None,
-        "sold_at": when.to_pydatetime().replace(tzinfo=timezone.utc) if when is not None else None,
+        # The file's times are business-local (UTC for the dataset).
+        "sold_at": when.to_pydatetime().replace(tzinfo=business.current().zone) if when is not None else None,
     }
 
 

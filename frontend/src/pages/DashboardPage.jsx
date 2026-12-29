@@ -10,10 +10,13 @@ import { useFinancialAnalytics, useInventoryHealth, useSalesAnalytics } from '..
 import { shiftDate } from '../hooks/useAnalyticsFilters'
 import { useAuth } from '../hooks/useAuth'
 import { useClock } from '../hooks/useClock'
+import { useAlerts, useRecommendations } from '../hooks/useDecisions'
 import { errorMessage } from '../lib/api'
 import { formatCompactMoney } from '../lib/charts'
-import { formatDate, formatMoney, formatNumber, formatPercent } from '../lib/format'
+import { currencyCode, formatDate, formatMoney, formatNumber, formatPercent } from '../lib/format'
+import { formatProbability } from '../lib/decisions'
 import { MANAGERS } from '../lib/roles'
+import { AlertRow } from './AlertsPage'
 
 function Loading({ query, children }) {
   if (query.isError) return <ErrorAlert onRetry={query.refetch}>{errorMessage(query.error)}</ErrorAlert>
@@ -35,6 +38,8 @@ export default function DashboardPage() {
   const sales90 = useSalesAnalytics({ date_from: today ? shiftDate(today, -89) : '', date_to: today }, { enabled: ready })
   const financial = useFinancialAnalytics(last28, { enabled: ready && isManager })
   const health = useInventoryHealth({ page_size: 1 }, { enabled: ready && isManager })
+  const alerts = useAlerts({ active: true, page_size: 5 })
+  const atRisk = useRecommendations(isManager ? { type: 'STOCKOUT_RISK', sort: 'urgency', page_size: 8 } : null)
 
   const low = health.data?.summary.find((s) => s.status === 'LOW')
 
@@ -42,7 +47,7 @@ export default function DashboardPage() {
     <>
       <PageHeader
         title={`Welcome, ${user.name.split(' ')[0]}`}
-        subtitle={today ? `Simulated today is ${formatDate(today)}. Figures cover the last 28 days unless stated; amounts in GBP.` : 'Loading…'}
+        subtitle={today ? `${clock?.mode === 'LIVE' ? 'Today' : 'Simulated today'} is ${formatDate(today)}. Figures cover the last 28 days unless stated; amounts in ${currencyCode()}.` : 'Loading…'}
       />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -86,7 +91,7 @@ export default function DashboardPage() {
       </div>
 
       <div className="mb-6 grid gap-6 lg:grid-cols-3">
-        <ChartCard className="lg:col-span-2" title="Revenue, last 90 days" subtitle="Daily, in GBP. Gaps are days the shop was closed.">
+        <ChartCard className="lg:col-span-2" title="Revenue, last 90 days" subtitle={`Daily, in ${currencyCode()}. Gaps are days the shop was closed.`}>
           <Loading query={sales90}>
             {(d) =>
               d.totals.lines === 0 ? (
@@ -144,22 +149,67 @@ export default function DashboardPage() {
             }
           </Loading>
         </ChartCard>
-        <ChartCard title="Recent alerts" subtitle="Coming in a later phase">
-          <p className="text-sm text-slate-500">
-            Low-stock and stockout-risk alerts will appear here.
-            {isManager && (
-              <>
-                {' '}
-                Until then, see{' '}
-                <Link className="text-indigo-600 hover:underline" to="/analytics/health?status=LOW">
-                  products at risk
-                </Link>
-                .
-              </>
-            )}
-          </p>
+        <ChartCard
+          title="Top alerts"
+          subtitle="Unread and most severe first"
+          actions={
+            <Link className="btn btn-ghost btn-sm" to="/alerts">
+              All alerts
+            </Link>
+          }
+        >
+          <Loading query={alerts}>
+            {(d) =>
+              d.items.length === 0 ? (
+                <EmptyState title="No active alerts" />
+              ) : (
+                <ul className="-mx-4 -my-4 divide-y divide-slate-100">
+                  {d.items.map((a) => (
+                    <AlertRow key={a.id} alert={a} canFollow={isManager} compact />
+                  ))}
+                </ul>
+              )
+            }
+          </Loading>
         </ChartCard>
       </div>
+
+      {isManager && (
+        <div className="mt-6">
+          <ChartCard
+            title="Products at risk of running out"
+            subtitle="Chance of running out before a new order could arrive, from simulated demand"
+            actions={
+              <Link className="btn btn-ghost btn-sm" to="/recommendations/stockout">
+                All at-risk products
+              </Link>
+            }
+          >
+            <Loading query={atRisk}>
+              {(d) =>
+                d.items.length === 0 ? (
+                  <EmptyState title="No products at medium or high risk" />
+                ) : (
+                  <RankedBars
+                    items={d.items.map((r) => ({
+                      key: r.id,
+                      id: r.product.id,
+                      label: r.product.name,
+                      title: `${r.product.sku} · ${r.product.name}`,
+                      value: r.details.probability,
+                      stock: r.product.current_stock,
+                      lead: r.details.lead_time_days,
+                    }))}
+                    format={(v) => formatProbability(v)}
+                    detail={(i) => `${formatNumber(i.stock)} in stock · ${i.lead}-day lead time`}
+                    linkTo={(i) => `/products/${i.id}`}
+                  />
+                )
+              }
+            </Loading>
+          </ChartCard>
+        </div>
+      )}
     </>
   )
 }

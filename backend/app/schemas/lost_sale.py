@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field
 
-from app.core.config import settings
+from app.core import business
 from app.schemas.common import ORMModel
 from app.schemas.sale import ProductBrief
 
@@ -29,7 +29,7 @@ class LostSalesTotals(BaseModel):
     lines: int
     units: int
     lost_revenue: Decimal
-    currency: str = Field(default_factory=lambda: settings.CURRENCY)
+    currency: str = Field(default_factory=lambda: business.currency())
 
 
 class LostSalesPage(BaseModel):
@@ -40,4 +40,4 @@ class LostSalesPage(BaseModel):
     totals: LostSalesTotals
     is_estimate: bool = True
     note: str = ESTIMATE_NOTE
-    currency: str = Field(default_factory=lambda: settings.CURRENCY)
+    currency: str = Field(default_factory=lambda: business.currency())

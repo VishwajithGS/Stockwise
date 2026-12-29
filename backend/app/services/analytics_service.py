@@ -22,7 +22,7 @@ from typing import Any, Literal
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.core import business
 from app.core.errors import BadRequestError
 from app.services import calendar_service, clock_service, settings_service
 from app.services import inventory_health as health
@@ -88,8 +88,10 @@ def resolve_period(
 
 
 def _bounds(start: date, end: date) -> dict[str, Any]:
-    """Timestamp bounds [start 00:00, end+1 00:00) UTC."""
-    return {"t0": clock_service.day_start(start), "t1": clock_service.day_start(end + timedelta(days=1))}
+    """Timestamp bounds [start 00:00, end+1 00:00) in business time (UTC in
+    simulation), plus :tz for grouping sales into business days."""
+    return {"t0": clock_service.day_start(start), "t1": clock_service.day_start(end + timedelta(days=1)),
+            "tz": business.tz_name()}
 
 
 def _pct_change(current: Decimal | int, previous: Decimal | int) -> float | None:
@@ -157,7 +159,7 @@ def sales_analytics(
                 LEFT JOIN store_days sd ON sd.day = d::date
             ),
             agg AS (
-                SELECT (s.sold_at AT TIME ZONE 'UTC')::date AS day,
+                SELECT (s.sold_at AT TIME ZONE :tz)::date AS day,
                        sum(s.quantity) AS units,
                        sum(s.quantity * s.unit_price) AS revenue,
                        count(DISTINCT s.invoice_no) AS invoices
@@ -250,7 +252,7 @@ def sales_analytics(
              "revenue": _money(r.revenue), "share": share(r.revenue)}
             for r in top_categories
         ],
-        "currency": settings.CURRENCY,
+        "currency": business.currency(),
     }
 
 
@@ -389,6 +391,12 @@ def _health_rows(db: Session, filters: Filters) -> tuple[list[dict], dict]:
     return out, windows
 
 
+def health_rows(db: Session, product_id: int | None = None) -> list[dict]:
+    """Health metrics and status per active product, as of today (used by the
+    decision engines, so dead stock and the Health tab apply the same thresholds)."""
+    return _health_rows(db, Filters(product_id=product_id))[0]
+
+
 def _round(value: float | None, digits: int) -> float | None:
     return None if value is None else round(value, digits)
 
@@ -461,7 +469,7 @@ def inventory_health(
         "summary": summary,
         "windows": windows,
         "thresholds": health.thresholds(),
-        "currency": settings.CURRENCY,
+        "currency": business.currency(),
     }
 
 
@@ -575,7 +583,7 @@ def financial_analytics(
         "lost_revenue": _money(lost.revenue),
         "costs_are_synthetic": True,
         "holding_cost_is_synthetic": app_settings.holding_cost_is_synthetic,
-        "currency": settings.CURRENCY,
+        "currency": business.currency(),
     }
 
 
@@ -597,7 +605,7 @@ def seasonality(
             LEFT JOIN store_days sd ON sd.day = d::date
         ),
         agg AS (
-            SELECT (s.sold_at AT TIME ZONE 'UTC')::date AS day,
+            SELECT (s.sold_at AT TIME ZONE :tz)::date AS day,
                    sum(s.quantity) AS units, sum(s.quantity * s.unit_price) AS revenue
             FROM sales s JOIN products p ON p.id = s.product_id
             WHERE s.sold_at >= :t0 AND s.sold_at < :t1{where}
@@ -703,5 +711,5 @@ def seasonality(
         "years": years,
         "pre_christmas_months": list(PRE_CHRISTMAS_MONTHS),
         "peak_month": peak_month,
-        "currency": settings.CURRENCY,
+        "currency": business.currency(),
     }

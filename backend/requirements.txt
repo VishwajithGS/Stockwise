@@ -16,3 +16,11 @@ numpy==2.4.6
 pyarrow==26.0.1
 openpyxl==3.1.5
 mlxtend==0.25.0
+# Demand forecasting (app/ml)
+lightgbm==4.7.0
+shap==0.51.0
+holidays==0.111
+tzdata==2026.6  # IANA time zones for live mode (Windows has no system database)
+joblib==1.6.0
+# Decision engines (Phase 5): z-values for safety stock
+scipy==1.17.1

@@ -9,7 +9,7 @@ import { useAuth } from '../hooks/useAuth'
 import { useClock } from '../hooks/useClock'
 import { usePurchaseOrder, usePurchaseOrderAction } from '../hooks/usePurchaseOrders'
 import { errorCode, errorMessage } from '../lib/api'
-import { formatDate, formatDateTime, formatNumber } from '../lib/format'
+import { currencyCode, formatDate, formatDateTime, formatNumber } from '../lib/format'
 import { OWNER_ONLY } from '../lib/roles'
 import NotFoundPage from './NotFoundPage'
 
@@ -148,7 +148,7 @@ export default function PurchaseOrderDetailPage() {
             <span className="font-mono">{po.number}</span> <PurchaseOrderStatusBadge status={po.status} />
           </span>
         }
-        subtitle={`${po.supplier.name} · ${formatNumber(po.total_units)} units · costs in GBP`}
+        subtitle={`${po.supplier.name} · ${formatNumber(po.total_units)} units · costs in ${currencyCode()}`}
         actions={
           <>
             {allowed.includes('edit') && (

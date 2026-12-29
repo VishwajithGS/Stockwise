@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router'
 import AdjustStockModal from '../components/AdjustStockModal'
 import Money from '../components/Money'
 import Pagination from '../components/Pagination'
+import ProductDecisionPanel from '../components/ProductDecisionPanel'
 import { Badge, EmptyState, ErrorAlert, LoadingState, PageHeader, StatusBadge, SyntheticBadge } from '../components/ui'
 import { useAuth } from '../hooks/useAuth'
 import { useProduct, useProductMovements, useSetProductActive } from '../hooks/useProducts'
@@ -319,6 +320,7 @@ export default function ProductDetailPage() {
         </dl>
       </div>
 
+      {isManager && <ProductDecisionPanel productId={p.id} />}
       {isManager && <LostSales productId={p.id} />}
       {isManager && <FrequentlyBoughtWith productId={p.id} sku={p.sku} />}
       <MovementHistory productId={p.id} />

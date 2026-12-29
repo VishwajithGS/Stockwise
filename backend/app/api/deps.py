@@ -1,14 +1,28 @@
 from collections.abc import Callable
 
 from fastapi import Depends
+from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
+
+from app.core import business
 
 from app.core.db import get_db
 from app.core.errors import AuthenticationError, PermissionDeniedError
 from app.core.security import decode_access_token
 from app.models.enums import Role
 from app.models.user import User
+
+async def load_business(db: Session = Depends(get_db)) -> business.BusinessContext:
+    """Router dependency: load the business context (mode, currency, time zone,
+    calendar) for this request. Async on purpose: a context variable set here is
+    seen by the endpoint, which a threadpool (sync) dependency could not do."""
+    from app.services import business_service  # imported late: services import deps' models
+
+    ctx = await run_in_threadpool(business_service.load, db)
+    business.set_context(ctx)
+    return ctx
+
 
 bearer_scheme = HTTPBearer(auto_error=False, description="Paste the access_token from /api/auth/login")
 

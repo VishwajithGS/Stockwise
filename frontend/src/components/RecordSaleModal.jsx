@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 import { useRecordSale } from '../hooks/useSales'
 import { errorMessage } from '../lib/api'
-import { formatMoney, formatNumber } from '../lib/format'
+import { currencyCode, formatMoney, formatNumber } from '../lib/format'
 import Modal from './Modal'
 import ProductPicker from './ProductPicker'
 import { ErrorAlert } from './ui'
@@ -78,7 +78,7 @@ export default function RecordSaleModal({ open, onClose }) {
             Add product
           </label>
           <ProductPicker id="sale-product" onPick={add} excludeIds={lines.map((l) => l.product.id)} disabled={lines.length >= 50} />
-          <p className="mt-1 text-xs text-slate-500">Sold at list price (GBP), dated at the simulated current time. The whole sale is rejected if any product lacks stock.</p>
+          <p className="mt-1 text-xs text-slate-500">Sold at list price ({currencyCode()}), dated at the current business time. The whole sale is rejected if any product lacks stock.</p>
         </div>
 
         {lines.length > 0 && (

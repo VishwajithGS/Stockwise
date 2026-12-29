@@ -1,4 +1,4 @@
-"""Analytics responses. Money is in GBP (Decimal, 2 places). Ratios are fractions
+"""Analytics responses. Money is in the business currency (GBP in simulation; Decimal, 2 places). Ratios are fractions
 (0.25 = 25%). Figures built on unit costs are synthetic and flagged."""
 
 from datetime import date
@@ -6,12 +6,12 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field
 
-from app.core.config import settings
+from app.core import business
 from app.services.inventory_health import HealthStatus
 
 
 def _currency() -> str:
-    return settings.CURRENCY
+    return business.currency()
 
 
 class PeriodRead(BaseModel):

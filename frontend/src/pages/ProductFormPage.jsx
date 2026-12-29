@@ -7,6 +7,7 @@ import { useCategories, useCreateCategory } from '../hooks/useCategories'
 import { useCreateProduct, useProduct, useUpdateProduct } from '../hooks/useProducts'
 import { useSupplierOptions } from '../hooks/useSuppliers'
 import { errorMessage, fieldErrors } from '../lib/api'
+import { currencyCode } from '../lib/format'
 
 const EMPTY = {
   sku: '',
@@ -152,9 +153,9 @@ export default function ProductFormPage() {
         </section>
 
         <section className="grid gap-4 sm:grid-cols-2">
-          <FormField label="Unit price (GBP)" type="number" min="0" step="0.01" required value={form.unit_price} onChange={set('unit_price')} error={fields.unit_price} />
+          <FormField label={`Unit price (${currencyCode()})`} type="number" min="0" step="0.01" required value={form.unit_price} onChange={set('unit_price')} error={fields.unit_price} />
           <div>
-            <FormField label="Unit cost (GBP)" type="number" min="0" step="0.01" required value={form.unit_cost} onChange={set('unit_cost')} error={fields.unit_cost} />
+            <FormField label={`Unit cost (${currencyCode()})`} type="number" min="0" step="0.01" required value={form.unit_cost} onChange={set('unit_cost')} error={fields.unit_cost} />
             <label className="mt-2 flex items-center gap-2 text-sm text-slate-600">
               <input type="checkbox" checked={form.is_synthetic_cost} onChange={set('is_synthetic_cost')} className="h-4 w-4 rounded border-slate-300" />
               This cost is synthetic (generated, not real data)

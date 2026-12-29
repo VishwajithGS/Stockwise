@@ -8,6 +8,8 @@ from pydantic import BaseModel
 class SettingsRead(BaseModel):
     holding_cost_rate: Decimal
     holding_cost_is_synthetic: bool
+    ordering_cost: Decimal
+    ordering_cost_is_synthetic: bool
     currency: str
     starting_stock_days: int
     starting_stock_window_days: int

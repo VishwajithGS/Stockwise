@@ -53,7 +53,28 @@ class Settings(BaseSettings):
     IMPORT_MAX_BYTES: int = 2_000_000
     IMPORT_MAX_ROWS: int = 5_000
 
+    # Onboarding imports in live mode (CSV or Excel). Suppliers and products are
+    # imported in the request; sales history by a job (see onboarding_service).
+    ONBOARDING_MAX_BYTES: int = 10_000_000
+    ONBOARDING_MAX_ROWS: int = 20_000
+    ONBOARDING_SALES_MAX_BYTES: int = 25_000_000
+    ONBOARDING_SALES_MAX_ROWS: int = 500_000
+
+    # Forecasting (Phase 4): model files and evaluation reports (gitignored), and
+    # whether forecasts are regenerated automatically after every advance / reset.
+    ARTIFACTS_DIR: Path = BACKEND_DIR / "artifacts"
+    FORECAST_AFTER_CLOCK_JOBS: bool = True
+    # Regenerate recommendations and alerts after the forecasts (or after the clock job
+    # when forecasting is off).
+    DECISIONS_AFTER_CLOCK_JOBS: bool = True
+
+    # The simulation's currency (the dataset's). Live mode uses app_settings.currency.
     CURRENCY: str = "GBP"
+
+    # Live mode: the nightly refresh runs at the first scheduler tick after this hour
+    # (business time zone); the scheduler checks every LIVE_TICK_MINUTES.
+    LIVE_NIGHTLY_HOUR: int = 2
+    LIVE_TICK_MINUTES: int = 15
 
     @property
     def cors_origins_list(self) -> list[str]:

@@ -99,12 +99,35 @@ def active_clock_job(db: Session) -> JobRun | None:
 
 
 def last_clock_job(db: Session) -> JobRun | None:
+    """The latest clock job someone started (follow-up jobs are reported with it)."""
     names = clock_job_type_names()
     if not names:
         return None
     return db.scalar(
-        select(JobRun).where(JobRun.type.in_(names)).order_by(JobRun.id.desc()).limit(1)
+        select(JobRun)
+        .where(JobRun.type.in_(names), JobRun.parent_job_id.is_(None))
+        .order_by(JobRun.id.desc())
+        .limit(1)
     )
+
+
+def followup_jobs(db: Session, job: JobRun | None, limit: int = 5) -> list[JobRun]:
+    """The chain of jobs queued automatically after `job` (child, grandchild, ...)."""
+    chain: list[JobRun] = []
+    current = job
+    while current is not None and len(chain) < limit:
+        current = db.scalar(
+            select(JobRun).where(JobRun.parent_job_id == current.id).order_by(JobRun.id.desc()).limit(1)
+        )
+        if current is not None:
+            chain.append(current)
+    return chain
+
+
+def followup_job(db: Session, job: JobRun | None) -> JobRun | None:
+    """The last job in the chain after `job` (the one that finishes the chain)."""
+    chain = followup_jobs(db, job)
+    return chain[-1] if chain else None
 
 
 def recover_interrupted(db: Session) -> int:

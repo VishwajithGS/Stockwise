@@ -6,9 +6,10 @@ from app.core.db import get_db
 from app.models.user import User
 from app.schemas.basket import FrequentlyBoughtWith
 from app.schemas.common import Page, PageParams
+from app.schemas.decision import ProductDecision
 from app.schemas.product import ProductCreate, ProductRead, ProductStatus, ProductUpdate
 from app.schemas.stock import StockAdjustmentCreate, StockAdjustmentResult, StockMovementRead
-from app.services import basket_service, product_service
+from app.services import basket_service, decision_service, product_service
 
 router = APIRouter(prefix="/products", tags=["products"])
 
@@ -100,6 +101,16 @@ def adjust_stock(
 ):
     """Manual stock correction. A written reason (note) is required."""
     return product_service.adjust_stock(db, product_id, change=data.change, note=data.note, user=user)
+
+
+@router.get(
+    "/{product_id}/decision",
+    response_model=ProductDecision,
+    dependencies=[Depends(require_manager)],
+)
+def product_decision(product_id: int, db: Session = Depends(get_db)):
+    """Status, stockout risk and the current recommendations for one product, as of today."""
+    return decision_service.product_decision(db, product_id)
 
 
 @router.get(

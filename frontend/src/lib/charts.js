@@ -3,6 +3,7 @@
  * palette (categorical slots in fixed order, a one-hue blue sequential ramp and
  * a reserved status palette). The app is light-mode only, on white cards.
  */
+import { currencySymbol } from './format'
 
 // Categorical slots, in this order only (never cycled). Lines with all-pairs
 // visibility use at most the first three.
@@ -39,7 +40,7 @@ export function inkOn(color) {
 
 const compact = new Intl.NumberFormat('en-GB', { notation: 'compact', maximumFractionDigits: 1 })
 export const formatCompact = (v) => compact.format(Number(v) || 0)
-export const formatCompactMoney = (v) => `£${compact.format(Number(v) || 0)}`
+export const formatCompactMoney = (v) => `${currencySymbol()}${compact.format(Number(v) || 0)}`
 
 /** Signed percentage change, e.g. +12.5% (null -> em dash). */
 export function formatGrowth(value) {

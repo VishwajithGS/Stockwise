@@ -23,7 +23,7 @@ from sqlalchemy import func, insert, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.db import SessionLocal
+from app.core import db as core_db
 from app.core.errors import AppError
 from app.core.security import hash_password
 from app.data.categories import CATEGORY_NAMES, categorise
@@ -62,6 +62,8 @@ RESET_TABLES = [
     "store_days",
     "daily_stock",
     "association_rules",
+    "backtest_forecasts",
+    "backtest_runs",
 ]
 
 HISTORY_COLUMNS = [
@@ -194,9 +196,11 @@ def seed_demo_users(db: Session, password: str) -> list[str]:
     return created
 
 
-def run(*, reset: bool, start_date: date, demo_password: str) -> dict:
+def run(*, reset: bool, start_date: date, demo_password: str, demo_users: bool = True) -> dict:
+    """Load the dataset. demo_users=False (the in-app reset back to simulation) never
+    creates the demo accounts, whose password is public."""
     _check_inputs()
-    if len(demo_password) < 8:
+    if demo_users and len(demo_password) < 8:
         raise SeedError("The demo password must be at least 8 characters.")
     started = time.perf_counter()
 
@@ -205,7 +209,8 @@ def run(*, reset: bool, start_date: date, demo_password: str) -> dict:
     cleaning_report = json.loads(REPORT_JSON.read_text(encoding="utf-8"))
     plan = make_plan(settings.SYNTHETIC_SEED)
 
-    with SessionLocal() as db:
+    # Looked up at call time, so tests (and the in-app reload job) use their database.
+    with core_db.SessionLocal() as db:
         existing = db.scalar(select(func.count(Product.id))) or 0
         if existing and not reset:
             raise SeedError(
@@ -231,7 +236,7 @@ def run(*, reset: bool, start_date: date, demo_password: str) -> dict:
         logger.info("Trading calendar: %d days, %d open", days, open_days)
 
         db.add(AppSettings(id=1, holding_cost_rate=HOLDING_COST_RATE, holding_cost_is_synthetic=True))
-        new_users = seed_demo_users(db, demo_password)
+        new_users = seed_demo_users(db, demo_password) if demo_users else []
 
         seed_summary = {
             "categories": len(category_ids),

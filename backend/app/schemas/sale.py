@@ -3,13 +3,13 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
-from app.core.config import settings
+from app.core import business
 from app.models.enums import SaleSource
 from app.schemas.common import ORMModel
 
 
 def _currency() -> str:
-    return settings.CURRENCY
+    return business.currency()
 
 
 class ProductBrief(ORMModel):

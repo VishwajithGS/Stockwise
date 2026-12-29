@@ -1,8 +1,9 @@
 """Market basket analysis: association rules between products bought together.
 
-Baskets are invoices from historical_sales up to the end of the cutoff date (the
-simulated today when the job ran). historical_sales is customer demand from the
-dataset, so a product we were out of stock of still shows what customers wanted.
+Baskets are invoices from the demand history (services.demand_source) up to the
+end of the cutoff date (today when the job ran). In simulation that is
+historical_sales, customer demand from the dataset, so a product we were out of
+stock of still shows what customers wanted; in live mode, the business's own sales.
 Nothing after the cutoff is read: load_invoice_lines() bounds the query.
 
 Steps:
@@ -23,10 +24,9 @@ import math
 
 import pandas as pd
 from mlxtend.frequent_patterns import association_rules, fpgrowth
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.services import clock_service
+from app.services import clock_service, demand_source
 
 RULE_COLUMNS = [
     "antecedents",
@@ -78,12 +78,13 @@ def load_invoice_lines(db: Session, cutoff: date, lookback_days: int) -> pd.Data
     at the end of `cutoff`. Rows after the cutoff are never read."""
     first, last = window(cutoff, lookback_days)
     rows = db.execute(
-        text(
+        demand_source.sql(
+            db,
             """
             SELECT DISTINCT invoice_no, product_id
-            FROM historical_sales
-            WHERE sold_at >= :t0 AND sold_at < :t1
-            """
+            FROM {demand} d
+            WHERE sold_at >= :t0 AND sold_at < :t1 AND invoice_no IS NOT NULL
+            """,
         ),
         {
             "t0": clock_service.day_start(first),

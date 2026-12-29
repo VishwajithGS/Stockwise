@@ -119,10 +119,48 @@ export const settingsApi = {
   cleaningReport: () => api.get('/data/cleaning-report').then(data),
 }
 
+/** Which data StockWise runs on: the simulation dataset or a live business. */
+export const workspaceApi = {
+  get: () => api.get('/workspace').then(data),
+  options: () => api.get('/workspace/options').then(data),
+  /** One-way: deletes all simulation business data. Body: { confirm: 'LIVE', settings, deactivate_demo_users }. */
+  startLiveSetup: (body) => api.post('/workspace/live-setup', body).then(data),
+  updateSettings: (body) => api.put('/workspace/settings', body).then(data),
+  /** Returns 202 with the first nightly refresh job. */
+  goLive: () => api.post('/workspace/go-live').then(data),
+  /** Body: { confirm: 'RESET', reload_dataset }. Returns 202 with the dataset reload job, if any. */
+  reset: (body) => api.post('/workspace/reset', body).then(data),
+}
+
 function upload(url, file) {
   const form = new FormData()
   form.append('file', file)
   return api.post(url, form).then(data)
+}
+
+/**
+ * Onboarding imports (live mode). The browser keeps the file and sends it again for
+ * each step, with the options (mapping, layout, date format, ...) as a JSON field.
+ */
+function importForm(file, options, sheet) {
+  const form = new FormData()
+  form.append('file', file)
+  if (options) form.append('options', JSON.stringify(options))
+  if (sheet) form.append('sheet', sheet)
+  return form
+}
+
+export const onboardingApi = {
+  status: () => api.get('/onboarding/status').then(data),
+  templates: () => api.get('/onboarding/templates').then(data),
+  readiness: (params) => api.get('/onboarding/readiness', { params: clean(params) }).then(data),
+  inspect: (kind, file, sheet) => api.post(`/onboarding/${kind}/inspect`, importForm(file, null, sheet)).then(data),
+  preview: (kind, file, options) => api.post(`/onboarding/${kind}/preview`, importForm(file, options)).then(data),
+  /** Suppliers and products: 201 with the result. Sales: 202 with the import job. */
+  confirm: (kind, file, options) => api.post(`/onboarding/${kind}/confirm`, importForm(file, options)).then(data),
+  upload: (id) => api.get(`/onboarding/uploads/${id}`).then(data),
+  /** Owner: 202 with the backtest run and its job. */
+  evaluate: (body) => api.post('/onboarding/evaluate', body ?? {}).then(data),
 }
 
 export const salesApi = {
@@ -155,4 +193,49 @@ export const analyticsApi = {
   basketRun: (body) => api.post('/analytics/basket/run', body ?? {}).then(data),
   basketRules: (params) => api.get('/analytics/basket/rules', { params: clean(params) }).then(data),
   frequentlyBoughtWith: (productId) => api.get(`/products/${productId}/frequently-bought-with`).then(data),
+}
+
+export const forecastApi = {
+  overview: () => api.get('/forecasts').then(data),
+  product: (id, horizon) => api.get(`/forecasts/${id}`, { params: { horizon } }).then(data),
+  explanation: (id, horizon) => api.get(`/forecasts/${id}/explanation`, { params: { horizon } }).then(data),
+  performance: () => api.get('/forecasts/performance').then(data),
+  accuracy: (params) => api.get('/forecasts/accuracy', { params: clean(params) }).then(data),
+  evaluation: () => api.get('/forecasts/evaluation').then(data),
+  train: () => api.post('/forecasts/train').then(data),
+}
+
+export const recommendationsApi = {
+  list: (params) => api.get('/recommendations', { params: clean(params) }).then(data),
+  status: () => api.get('/recommendations/status').then(data),
+  get: (id) => api.get(`/recommendations/${id}`).then(data),
+  recalculate: (id, serviceLevel) =>
+    api.post(`/recommendations/${id}/recalculate`, { service_level: serviceLevel }).then(data),
+  dismiss: (id) => api.post(`/recommendations/${id}/dismiss`).then(data),
+  /** items: [{ recommendation_id, quantity? }] -> DRAFT purchase orders, one per supplier. */
+  createPurchaseOrders: (items) => api.post('/recommendations/purchase-orders', { items }).then(data),
+  /** Returns 202 with the queued job. */
+  refresh: () => api.post('/recommendations/refresh').then(data),
+  productDecision: (productId) => api.get(`/products/${productId}/decision`).then(data),
+}
+
+export const alertsApi = {
+  list: (params) => api.get('/alerts', { params: clean(params) }).then(data),
+  unreadCount: () => api.get('/alerts/unread-count').then(data),
+  markRead: (id) => api.post(`/alerts/${id}/read`).then(data),
+  markAllRead: () => api.post('/alerts/read-all').then(data),
+}
+
+export const whatIfApi = {
+  defaults: (productId) => api.get('/what-if/defaults', { params: { product_id: productId } }).then(data),
+  run: (body) => api.post('/what-if', body).then(data),
+}
+
+export const backtestsApi = {
+  defaults: () => api.get('/backtests/defaults').then(data),
+  list: () => api.get('/backtests').then(data),
+  get: (id) => api.get(`/backtests/${id}`).then(data),
+  products: (id) => api.get(`/backtests/${id}/products`).then(data),
+  series: (id, productId) => api.get(`/backtests/${id}/products/${productId}/series`).then(data),
+  start: (body) => api.post('/backtests', body).then(data),
 }

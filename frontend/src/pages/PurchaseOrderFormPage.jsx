@@ -7,7 +7,7 @@ import { ErrorAlert, LoadingState, PageHeader, SyntheticBadge } from '../compone
 import { useCreatePurchaseOrder, usePurchaseOrder, useUpdatePurchaseOrder } from '../hooks/usePurchaseOrders'
 import { useSupplierOptions } from '../hooks/useSuppliers'
 import { errorCode, errorMessage } from '../lib/api'
-import { formatMoney, formatNumber } from '../lib/format'
+import { currencyCode, formatMoney, formatNumber } from '../lib/format'
 import NotFoundPage from './NotFoundPage'
 
 const toLine = (product, quantity = 1, unit_cost = product.unit_cost) => ({
@@ -55,7 +55,7 @@ function Form({ initial, onSave, saving, error, title, cancelTo }) {
     <form onSubmit={submit}>
       <PageHeader
         title={title}
-        subtitle="Saved as a draft. An owner approves it, then it is marked as ordered. Costs in GBP."
+        subtitle={`Saved as a draft. An owner approves it, then it is marked as ordered. Costs in ${currencyCode()}.`}
         actions={
           <>
             <Link to={cancelTo} className="btn btn-secondary">

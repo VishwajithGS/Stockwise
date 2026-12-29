@@ -1,9 +1,33 @@
 const moneyFormatters = {}
 
-/** Format a money value (number or decimal string from the API) in its currency, default GBP. */
-export function formatMoney(value, currency = 'GBP') {
+// The business currency: GBP for the simulation dataset, the business's own in live
+// mode. Set from the clock by useBusinessCurrency() (in the layout).
+let defaultCurrency = 'GBP'
+
+export function setDefaultCurrency(code) {
+  if (code) defaultCurrency = code
+}
+
+/** The currency money values are in right now (e.g. for "amounts in INR" labels). */
+export function currencyCode() {
+  return defaultCurrency
+}
+
+/** The symbol of a currency (default the business's), e.g. "£" or "₹"; the code when it has none. */
+export function currencySymbol(currency = defaultCurrency) {
+  try {
+    const part = new Intl.NumberFormat('en-GB', { style: 'currency', currency }).formatToParts(0).find((p) => p.type === 'currency')
+    return part ? part.value : currency
+  } catch {
+    return currency
+  }
+}
+
+/** Format a money value (number or decimal string from the API) in its currency, default the business's. */
+export function formatMoney(value, currency = defaultCurrency) {
   if (value === null || value === undefined || value === '') return '—'
-  moneyFormatters[currency] ??= new Intl.NumberFormat('en-GB', { style: 'currency', currency })
+  // Indian digit grouping (₹1,20,000.00) for rupees, British otherwise.
+  moneyFormatters[currency] ??= new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en-GB', { style: 'currency', currency })
   return moneyFormatters[currency].format(Number(value))
 }
 

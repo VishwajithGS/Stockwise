@@ -3,11 +3,15 @@
     DRAFT -> APPROVED -> ORDERED -> DELIVERED, and any non-final status -> CANCELLED.
 
 Roles are checked in the routes (approve is OWNER only). Marking an order as
-ordered draws its actual lead time from the supplier's synthetic mean and spread,
-seeded by the order id so the same order always gets the same lead time.
+ordered sets two dates: expected_arrival, the supplier's promise (today + its
+average lead time, rounded up), and the hidden actual_arrival (today + a lead time
+drawn from the supplier's synthetic mean and spread, seeded by the order id, so the
+same order always gets the same date). The replay delivers on actual_arrival, so an
+order can be late; actual_arrival is never shown before delivery.
 Deliveries happen in the replay engine on the arrival day, or manually here.
 """
 
+import math
 from datetime import timedelta
 from decimal import Decimal
 
@@ -218,15 +222,23 @@ def _event(po: PurchaseOrder, from_status: S | None, to_status: S, user: User | 
     )
 
 
-def create_purchase_order(db: Session, data: PurchaseOrderWrite, user: User) -> PurchaseOrderRead:
+def add_draft(db: Session, data: PurchaseOrderWrite, user: User, note: str = "Created") -> PurchaseOrder:
+    """Validate and add a DRAFT order without committing (callers that create several
+    orders in one transaction, such as recommendations, commit once at the end)."""
     lines = _validated_items(db, data)
     po = PurchaseOrder(
         supplier_id=data.supplier_id, status=S.DRAFT, notes=data.notes, created_by=user.id
     )
     po.items = [PurchaseOrderItem(product_id=p.id, quantity=q, unit_cost=c) for p, q, c in lines]
     po.events = []
-    _event(po, None, S.DRAFT, user, "Created", db)
+    _event(po, None, S.DRAFT, user, note, db)
     db.add(po)
+    db.flush()
+    return po
+
+
+def create_purchase_order(db: Session, data: PurchaseOrderWrite, user: User) -> PurchaseOrderRead:
+    po = add_draft(db, data, user)
     db.commit()
     return get_purchase_order(db, po.id)
 
@@ -250,6 +262,11 @@ def update_purchase_order(
 
 
 # ---------- status changes ----------
+
+
+def promised_lead_time(mean: float) -> int:
+    """The lead time a supplier quotes: its average, rounded up to whole days."""
+    return max(1, math.ceil(mean))
 
 
 def draw_lead_time(po_id: int, mean: float, std: float) -> int:
@@ -277,11 +294,16 @@ def _transition(db: Session, po_id: int, to_status: S, user: User, note: str | N
     if to_status == S.APPROVED:
         po.approved_by, po.approved_at = user.id, now
     elif to_status == S.ORDERED:
-        lead = draw_lead_time(po.id, po.supplier.avg_lead_time_days, po.supplier.lead_time_std_days)
+        promised = promised_lead_time(po.supplier.avg_lead_time_days)
+        actual = draw_lead_time(po.id, po.supplier.avg_lead_time_days, po.supplier.lead_time_std_days)
+        today = clock_service.get_today(db)
         po.ordered_at = now
-        po.lead_time_days = lead
-        po.expected_arrival = clock_service.get_today(db) + timedelta(days=lead)
-        note = note or f"Expected in {lead} day(s), on {po.expected_arrival.isoformat()}"
+        po.lead_time_days = promised
+        po.expected_arrival = today + timedelta(days=promised)
+        # The hidden real arrival exists only in simulation (the replay delivers on it).
+        # A live order arrives when someone marks it delivered.
+        po.actual_arrival = None if clock_service.is_live(db) else today + timedelta(days=actual)
+        note = note or f"Supplier promised delivery in {promised} day(s), on {po.expected_arrival.isoformat()}"
     elif to_status == S.DELIVERED:
         inventory_service.apply_stock_changes(
             db,

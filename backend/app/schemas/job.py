@@ -18,6 +18,7 @@ class JobRead(ORMModel):
     result: dict[str, Any] | None
     error: str | None
     created_by: int | None
+    parent_job_id: int | None = None
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None

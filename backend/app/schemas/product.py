@@ -5,7 +5,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.core.config import settings
+from app.core import business
 from app.schemas.category import CategoryRead
 from app.schemas.common import ORMModel
 from app.schemas.supplier import SupplierSummary
@@ -80,7 +80,7 @@ class ProductRead(ORMModel):
     supplier: SupplierSummary | None
     unit_price: Decimal
     unit_cost: Decimal
-    currency: str = Field(default_factory=lambda: settings.CURRENCY)
+    currency: str = Field(default_factory=lambda: business.currency())
     current_stock: int
     service_level: float
     review_period_days: int

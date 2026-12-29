@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { authApi, clockApi } from '../lib/api'
+import { setDefaultCurrency } from '../lib/format'
 
 /**
  * The simulated "today" from the backend's simulation clock. While a clock job
@@ -19,17 +20,29 @@ export function useClock() {
  * Mount once (in the layout): when a clock job finishes, every query is
  * refreshed, because sales, stock, lost sales and purchase orders all change.
  */
+/**
+ * Mount once (in the layout): money is formatted in the business currency (GBP in
+ * simulation, the business's own when live). Returns the clock's mode.
+ */
+export function useBusinessCurrency() {
+  const { data } = useClock()
+  setDefaultCurrency(data?.currency)
+  return data?.mode
+}
+
 export function useRefreshWhenClockJobEnds() {
   const queryClient = useQueryClient()
   const { data } = useClock()
-  // "<job id>:<status>" of the latest clock job. A change to a finished job
-  // means the timeline moved, even if the job ran between two polls.
+  // "<job id>:<status>" of the latest clock job and of the job chained after it
+  // (forecasts). A change while nothing runs means the data moved, even if the
+  // jobs ran between two polls.
   const lastSeen = useRef(undefined)
 
   useEffect(() => {
     if (!data) return
     const job = data.last_job
-    const key = job ? `${job.id}:${job.status}` : null
+    const next = data.followup_job
+    const key = job ? `${job.id}:${job.status}|${next ? `${next.id}:${next.status}` : '-'}` : null
     if (lastSeen.current !== undefined && key !== lastSeen.current && job?.is_finished && !data.is_running) {
       queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'me' })
     }

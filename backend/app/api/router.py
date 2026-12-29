@@ -1,20 +1,28 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from app.api.routes import (
+    alerts,
     analytics,
     auth,
+    backtests,
     categories,
+    forecasts,
     health,
     jobs,
     lost_sales,
+    onboarding,
     products,
     purchase_orders,
+    recommendations,
     sales,
     settings,
     simulation,
     suppliers,
     users,
+    whatif,
+    workspace,
 )
+from app.api.deps import load_business
 from app.schemas.common import ErrorResponse
 
 _errors = {
@@ -29,7 +37,7 @@ _errors = {
     }.items()
 }
 
-api_router = APIRouter(prefix="/api", responses=_errors)
+api_router = APIRouter(prefix="/api", responses=_errors, dependencies=[Depends(load_business)])
 api_router.include_router(health.router)
 api_router.include_router(auth.router)
 api_router.include_router(users.router)
@@ -43,3 +51,10 @@ api_router.include_router(sales.router)
 api_router.include_router(lost_sales.router)
 api_router.include_router(purchase_orders.router)
 api_router.include_router(analytics.router)
+api_router.include_router(forecasts.router)
+api_router.include_router(recommendations.router)
+api_router.include_router(alerts.router)
+api_router.include_router(whatif.router)
+api_router.include_router(workspace.router)
+api_router.include_router(backtests.router)
+api_router.include_router(onboarding.router)

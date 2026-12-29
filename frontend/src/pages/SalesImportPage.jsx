@@ -5,7 +5,7 @@ import Money from '../components/Money'
 import { Badge, EmptyState, ErrorAlert, PageHeader } from '../components/ui'
 import { useImportConfirm, useImportPreview } from '../hooks/useSales'
 import { errorMessage } from '../lib/api'
-import { formatDate, formatDateTime, formatNumber } from '../lib/format'
+import { currencyCode, formatDate, formatDateTime, formatNumber } from '../lib/format'
 
 const TEMPLATE = 'Invoice,StockCode,Description,Quantity,InvoiceDate,Price,Customer ID,Country\n' + 'INV-1001,85123A,WHITE HANGING HEART T-LIGHT HOLDER,6,2011-01-04 10:30,2.95,13085,United Kingdom\n'
 
@@ -121,10 +121,10 @@ export default function SalesImportPage() {
         <div className="mb-4 text-sm text-slate-600">
           <p>
             Required columns: <span className="font-mono text-xs">Invoice, StockCode, Quantity, InvoiceDate, Price</span>. Optional:{' '}
-            <span className="font-mono text-xs">Description, Customer ID, Country</span>. Same layout as the Online Retail II dataset; prices in GBP.
+            <span className="font-mono text-xs">Description, Customer ID, Country</span>. Same layout as the Online Retail II dataset; prices in {currencyCode()}.
           </p>
           <p className="mt-1">
-            The dataset&apos;s cleaning rules are applied (cancelled invoices, non-product codes, non-positive quantities, prices below £0.01,
+            The dataset&apos;s cleaning rules are applied (cancelled invoices, non-product codes, non-positive quantities, prices below 0.01,
             duplicates). Rows must match an active product&apos;s SKU, be dated between the timeline start and simulated today, and fit in stock.
             Imported sales keep their date in the sales list; the stock movement is dated now.
           </p>
@@ -154,7 +154,7 @@ export default function SalesImportPage() {
               {formatNumber(report.skipped_rows)}
             </Stat>
             <Stat label="Units">{formatNumber(report.units)}</Stat>
-            <Stat label="Revenue (GBP)">
+            <Stat label={`Revenue (${currencyCode()})`}>
               <Money value={report.revenue} currency={report.currency} />
             </Stat>
           </div>

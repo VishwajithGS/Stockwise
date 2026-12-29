@@ -2,7 +2,8 @@
 
 Starting a new timeline at date D (reset_timeline):
   1. Deletes the old timeline: sales, lost sales, purchase orders, every stock
-     movement (stock -> 0), daily stock snapshots and market basket rules. Users,
+     movement (stock -> 0), daily stock snapshots, market basket rules and trained
+     forecasting models with their forecasts (offline evaluation reports stay). Users,
      products, suppliers, settings and job history stay. timeline_id goes up by one.
   2. Copies dataset history strictly before D from historical_sales into sales
      (source IMPORTED).
@@ -28,9 +29,12 @@ from datetime import date, timedelta
 from sqlalchemy import delete, func, insert, literal, select
 from sqlalchemy.orm import Session
 
+from app.core import business
 from app.core.config import settings
 from app.core.errors import BadRequestError, ConflictError
-from app.models.enums import MovementReason, SaleSource
+from app.models.enums import ModelRunKind, MovementReason, SaleSource
+from app.models.decision import Alert, Recommendation
+from app.models.forecast import ModelRun
 from app.models.analytics import AssociationRule, DailyStock
 from app.models.job_run import JobRun
 from app.models.lost_sale import LostSale
@@ -111,12 +115,16 @@ def starting_stock(total_units: int) -> int:
 
 def reset_timeline(db: Session, start: date) -> TimelineReset:
     """Start a new timeline at `start` (see module docstring). Commits once at the end."""
+    clock_service.require_simulation(db, "Choosing a start date")
     validate_start_date(db, start)
     state = clock_service.ensure_state(db)
     cutoff = clock_service.day_start(start)
 
     # 1. Forget the old timeline (purchase order items and events cascade), and
     #    everything computed from it.
+    db.execute(delete(Recommendation))
+    db.execute(delete(Alert))
+    db.execute(delete(ModelRun).where(ModelRun.kind == ModelRunKind.TRAINING))  # forecasts, stats cascade
     db.execute(delete(AssociationRule))
     db.execute(delete(DailyStock))
     db.execute(delete(LostSale))
@@ -192,6 +200,7 @@ def reset_timeline(db: Session, start: date) -> TimelineReset:
 def advance_days(db: Session, days: int, progress: ProgressFn | None = None) -> dict:
     """Replay the next `days` days, committing after each one. Stops at the last
     day of the data. Returns a JSON-serialisable summary."""
+    clock_service.require_simulation(db, "Advancing the clock")
     if days < 1:
         raise BadRequestError("Days must be at least 1.", code="invalid_days")
     remaining = days_remaining(db)
@@ -282,11 +291,13 @@ def advance(db: Session, days: int) -> dict:
 
 
 def request_start_date(db: Session, start: date, user: User) -> JobRun:
+    clock_service.require_simulation(db, "Choosing a start date")
     validate_start_date(db, start)
     return job_service.enqueue(db, START_DATE_JOB, {"start_date": start.isoformat()}, user)
 
 
 def request_advance(db: Session, days: int, user: User) -> JobRun:
+    clock_service.require_simulation(db, "Advancing the clock")
     if days not in ADVANCE_STEPS:
         raise BadRequestError(
             f"Days must be one of {', '.join(map(str, ADVANCE_STEPS))}.", code="invalid_days"
@@ -306,17 +317,28 @@ def clock_status(db: Session) -> dict:
     state = clock_service.get_state(db)
     span = history_range(db)
     allowed = allowed_start_range(db)
+    last = job_service.last_clock_job(db)
+    chain = job_service.followup_jobs(db, last)
+    ctx = business.current()
+    live = clock_service.is_live(db)
     return {
+        "mode": state.mode.value if state else "SIMULATION",
+        "setup_complete": bool(state and state.setup_complete),
+        "live_since": state.live_since if state else None,
+        "currency": ctx.currency,
+        "timezone": ctx.tz_name,
         "today": clock_service.get_today(db),
         "start_date": state.start_date if state else None,
         "is_default": state is None,
         "is_running": bool(state and state.is_running),
         "active_job": job_service.active_clock_job(db),
-        "last_job": job_service.last_clock_job(db),
+        "last_job": last,
+        "followup_job": chain[-1] if chain else None,
+        "followup_jobs": chain,
         "data_first_day": span[0] if span else None,
         "data_last_day": span[1] if span else None,
         "earliest_start": allowed[0] if allowed else None,
         "latest_start": allowed[1] if allowed else None,
-        "days_remaining": days_remaining(db),
+        "days_remaining": None if live else days_remaining(db),
         "default_start_date": settings.SIM_START_DATE,
     }
